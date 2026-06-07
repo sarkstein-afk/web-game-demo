@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>影 - 贪婪</title>
+    <link rel="stylesheet" href="./src/styles.css?v=joined-ending-1" />
+  </head>
+  <body class="opening-running">
+    <iframe
+      id="opening-frame"
+      class="opening-frame"
+      src="./opening.html?embed=1&v=joined-ending-1"
+      title="影 - 开场动画"
+      aria-label="影 - 开场动画"
+    ></iframe>
+    <iframe
+      id="ending-frame"
+      class="ending-frame"
+      title="影 - 结尾动画"
+      aria-label="影 - 结尾动画"
+    ></iframe>
+    <canvas id="game" aria-label="影 - 贪婪关可通关切片"></canvas>
+    <div class="handoff-mask" aria-hidden="true"></div>
+    <div class="ending-transition" aria-hidden="true"></div>
+    <div class="rotate-hint" aria-hidden="true">
+      <div class="rotate-hint__box">
+        <strong>请横屏游玩</strong>
+        <span>开场动画、战斗和结尾动画都按手机横屏构图制作。</span>
+      </div>
+    </div>
+    <script src="./vendor/gsap.min.js"></script>
+    <script src="./src/main.js?v=joined-ending-1"></script>
+    <script src="./src/opening-bridge.js?v=joined-ending-1"></script>
+  </body>
+</html>

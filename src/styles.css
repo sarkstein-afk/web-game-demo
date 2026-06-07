@@ -1,0 +1,192 @@
+:root {
+  color-scheme: dark;
+  background: #020202;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  position: fixed;
+  touch-action: none;
+  width: 100%;
+}
+
+body {
+  background: #020202;
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+}
+
+#game {
+  display: block;
+  height: 100vh;
+  height: 100dvh;
+  touch-action: none;
+  transition:
+    filter 900ms ease,
+    opacity 900ms ease;
+  width: 100vw;
+}
+
+.opening-frame,
+.ending-frame,
+.handoff-mask,
+.ending-transition,
+.rotate-hint {
+  position: fixed;
+  inset: 0;
+}
+
+.opening-frame {
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #020202;
+  opacity: 1;
+  transition:
+    opacity 900ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 900ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ending-frame {
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #020202;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(1.012);
+  filter: brightness(0.54) blur(8px);
+  transition:
+    opacity 1200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 1600ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 1600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.handoff-mask {
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 42% 48%, rgba(255, 225, 168, 0.22), transparent 24%),
+    rgba(2, 2, 2, 0.34);
+  opacity: 0;
+  transition: opacity 900ms ease;
+}
+
+.ending-transition {
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(circle at 50% 47%, rgba(255, 226, 164, 0.34), transparent 20%),
+    radial-gradient(circle at 50% 52%, rgba(230, 166, 74, 0.18), transparent 42%),
+    rgba(2, 2, 2, 0.84);
+  transition:
+    opacity 950ms cubic-bezier(0.65, 0, 0.35, 1),
+    filter 950ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.opening-running #game {
+  filter: brightness(0.76) blur(2px);
+}
+
+.opening-leaving .opening-frame {
+  filter: blur(5px) brightness(1.14);
+  opacity: 0;
+}
+
+.opening-leaving .handoff-mask {
+  opacity: 1;
+}
+
+.opening-complete #game {
+  filter: none;
+}
+
+.ending-preparing #game {
+  filter: brightness(1.1) saturate(1.06) blur(1px);
+}
+
+.ending-preparing .ending-transition {
+  opacity: 1;
+}
+
+.ending-running #game {
+  filter: brightness(0.56) blur(5px);
+}
+
+.ending-running .ending-frame {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+  filter: brightness(1) blur(0);
+}
+
+.ending-running .ending-transition {
+  opacity: 0;
+  filter: blur(14px);
+  transition-delay: 520ms;
+}
+
+.ending-settled #game {
+  opacity: 0;
+}
+
+.opening-complete .opening-frame,
+.opening-complete .handoff-mask,
+.ending-settled .ending-transition {
+  pointer-events: none;
+}
+
+.rotate-hint {
+  z-index: 5;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(244, 208, 150, 0.22), transparent 24%),
+    #030303;
+  color: #f6ead5;
+  text-align: center;
+}
+
+.rotate-hint__box {
+  width: min(320px, 86vw);
+  border: 1px solid rgba(246, 234, 213, 0.16);
+  border-radius: 8px;
+  padding: 20px 18px;
+  background: rgba(10, 9, 8, 0.76);
+  box-shadow: 0 24px 90px rgba(0, 0, 0, 0.55);
+}
+
+.rotate-hint strong {
+  display: block;
+  margin-bottom: 8px;
+  color: #f6ead5;
+  font-size: 18px;
+  letter-spacing: 0;
+}
+
+.rotate-hint span {
+  color: rgba(246, 234, 213, 0.66);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+@media (orientation: portrait) {
+  .rotate-hint {
+    display: flex;
+  }
+}

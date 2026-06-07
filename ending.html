@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>《影》结尾星盘</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #020202;
+      --gold: rgba(232, 176, 75, 0.95);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--ink);
+    }
+
+    body {
+      display: grid;
+      place-items: center;
+      font-family: KaiTi, STKaiti, "Songti SC", SimSun, serif;
+    }
+
+    .stage {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(circle at 50% 62%, rgba(129, 81, 34, 0.14), transparent 44%),
+        #020202;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, calc(100dvh * 16 / 9));
+      height: min(100dvh, calc(100vw * 9 / 16));
+      background: #020202;
+    }
+
+    .actions {
+      position: absolute;
+      right: max(18px, env(safe-area-inset-right));
+      bottom: max(16px, env(safe-area-inset-bottom));
+      display: flex;
+      gap: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 700ms ease;
+    }
+
+    .actions.visible {
+      opacity: 0.34;
+      pointer-events: auto;
+    }
+
+    .actions button {
+      min-width: 58px;
+      height: 30px;
+      padding: 0 10px;
+      border: 1px solid rgba(255, 225, 177, 0.26);
+      border-radius: 3px;
+      color: rgba(255, 239, 210, 0.82);
+      background: rgba(4, 3, 2, 0.35);
+      font: 12px/1 KaiTi, STKaiti, "Songti SC", SimSun, serif;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+
+    .actions button:hover {
+      opacity: 0.95;
+      border-color: rgba(255, 225, 177, 0.48);
+    }
+
+    .actions.clean {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <main class="stage" aria-label="《影》结尾星盘动画">
+    <canvas id="endingCanvas" width="1920" height="1080"></canvas>
+    <div id="actions" class="actions" aria-hidden="true">
+      <button id="restartButton" type="button">重播</button>
+      <button id="saveButton" type="button">保存</button>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const canvas = document.getElementById("endingCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+      const actions = document.getElementById("actions");
+      const restartButton = document.getElementById("restartButton");
+      const saveButton = document.getElementById("saveButton");
+
+      const WIDTH = 1920;
+      const HEIGHT = 1080;
+      const TAU = Math.PI * 2;
+
+      const CONFIG = {
+        beat: { stand: 2.5, rise: 3.5, scatter: 3.5, form: 3.5, names: 4.5 },
+        chart: { centerX: 0.5, centerY: 0.485, width: 0.76, height: 0.68 },
+        mandala: { radius: 0.352, rings: [1, 0.82, 0.61], ticks: 36, rotSpeed: -2 },
+        names: { order: ["persona", "shadow", "anima", "animus", "senex", "self"], interval: 0.72 },
+        gold: {
+          core: "255,244,213",
+          warm: "232,176,75",
+          amber: "255,199,107",
+          dim: "145,98,43"
+        }
+      };
+
+      const timeline = (() => {
+        const stand = 0;
+        const rise = stand + CONFIG.beat.stand;
+        const scatter = rise + CONFIG.beat.rise;
+        const form = scatter + CONFIG.beat.scatter;
+        const names = form + CONFIG.beat.form;
+        const freeze = names + CONFIG.beat.names;
+        return { stand, rise, scatter, form, names, freeze };
+      })();
+
+      const STARS = [
+        { id: "persona", name: "面具", pos: [0.50, 0.20], center: false, radius: 1.05 },
+        { id: "shadow", name: "阴影", pos: [0.32, 0.44], center: false, radius: 0.98 },
+        { id: "anima", name: "阿尼玛", pos: [0.68, 0.44], center: false, radius: 0.98 },
+        { id: "animus", name: "阿尼姆斯", pos: [0.39, 0.76], center: false, radius: 0.9 },
+        { id: "senex", name: "智慧老人", pos: [0.61, 0.76], center: false, radius: 0.9 },
+        { id: "self", name: "自性", pos: [0.50, 0.52], center: true, radius: 1.65 }
+      ];
+
+      const STAR_BY_ID = new Map(STARS.map((star) => [star.id, star]));
+      const LINES = [["self", "persona"], ["self", "shadow"], ["self", "anima"], ["self", "animus"], ["self", "senex"]];
+
+      const BODY_POINTS = {
+        crown: [0.50, 0.16],
+        face: [0.50, 0.24],
+        throat: [0.50, 0.34],
+        self: [0.50, 0.52],
+        leftShoulder: [0.42, 0.43],
+        rightShoulder: [0.58, 0.43],
+        shadow: [0.32, 0.44],
+        anima: [0.68, 0.44],
+        waist: [0.50, 0.64],
+        leftKnee: [0.44, 0.68],
+        rightKnee: [0.56, 0.68],
+        animus: [0.39, 0.76],
+        senex: [0.61, 0.76]
+      };
+
+      const BODY_LINES = [
+        ["crown", "face"], ["face", "throat"], ["throat", "self"],
+        ["self", "leftShoulder"], ["leftShoulder", "shadow"],
+        ["self", "rightShoulder"], ["rightShoulder", "anima"],
+        ["self", "waist"], ["waist", "leftKnee"], ["leftKnee", "animus"],
+        ["waist", "rightKnee"], ["rightKnee", "senex"],
+        ["leftShoulder", "rightShoulder"], ["leftKnee", "rightKnee"]
+      ];
+
+      const LABEL_OFFSETS = {
+        persona: { offsetX: 0, offsetY: -64, align: "center" },
+        shadow: { offsetX: -108, offsetY: -8, align: "right" },
+        anima: { offsetX: 108, offsetY: -8, align: "left" },
+        animus: { offsetX: -92, offsetY: 28, align: "right" },
+        senex: { offsetX: 92, offsetY: 28, align: "left" },
+        self: { offsetX: 0, offsetY: 202, align: "center" }
+      };
+
+      const searchParams = new URLSearchParams(window.location.search);
+      const fixedQueryTime = searchParams.has("t") ? Number(searchParams.get("t")) : NaN;
+      let fixedTime = Number.isFinite(fixedQueryTime) ? fixedQueryTime : null;
+      const embedMode = searchParams.get("embed") === "1";
+      const cleanMode = searchParams.get("clean") === "1" || embedMode;
+      if (cleanMode) actions.classList.add("clean");
+
+      const reclaimed = parseReclaimed();
+      const rng = mulberry32(78231);
+      const skyStars = makeSkyStars();
+      const horizonDust = makeHorizonDust();
+      const ruins = makeRuins();
+      const chartDust = makeChartDust();
+      const scatterParticles = makeScatterParticles();
+      const grainPoints = makeGrainPoints();
+
+      let startTime = performance.now();
+      let finalReached = false;
+      let completionNotified = false;
+
+      function parseReclaimed() {
+        const raw = searchParams.get("reclaimed");
+        if (!raw) return new Set(STARS.map((star) => star.id));
+        return new Set(raw.split(",").map((id) => id.trim()).filter(Boolean));
+      }
+
+      function mulberry32(seed) {
+        return function nextRandom() {
+          let value = seed += 0x6D2B79F5;
+          value = Math.imul(value ^ value >>> 15, value | 1);
+          value ^= value + Math.imul(value ^ value >>> 7, value | 61);
+          return ((value ^ value >>> 14) >>> 0) / 4294967296;
+        };
+      }
+
+      function clamp(value, min = 0, max = 1) {
+        return Math.max(min, Math.min(max, value));
+      }
+
+      function smooth(value) {
+        const progress = clamp(value);
+        return progress * progress * (3 - 2 * progress);
+      }
+
+      function easeOut(value) {
+        return 1 - Math.pow(1 - clamp(value), 3);
+      }
+
+      function easeInOut(value) {
+        const progress = clamp(value);
+        return progress < 0.5
+          ? 4 * progress * progress * progress
+          : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+      }
+
+      function range(time, start, duration) {
+        return clamp((time - start) / duration);
+      }
+
+      function lerp(start, end, progress) {
+        return start + (end - start) * progress;
+      }
+
+      function rgba(rgb, alpha) {
+        return `rgba(${rgb},${alpha})`;
+      }
+
+      function chartCenter() {
+        return { x: WIDTH * CONFIG.chart.centerX, y: HEIGHT * CONFIG.chart.centerY };
+      }
+
+      function chartPoint(pos) {
+        const center = chartCenter();
+        return {
+          x: center.x + (pos[0] - 0.5) * HEIGHT * CONFIG.chart.width,
+          y: center.y + (pos[1] - 0.5) * HEIGHT * CONFIG.chart.height
+        };
+      }
+
+      function starPoint(star) {
+        return chartPoint(star.pos);
+      }
+
+      function bodyPoint(id) {
+        return chartPoint(BODY_POINTS[id]);
+      }
+
+      function mandalaRadius() {
+        return HEIGHT * CONFIG.mandala.radius;
+      }
+
+      function smallPersonCenter(time) {
+        const riseProgress = smooth(range(time, timeline.rise, CONFIG.beat.rise));
+        const scatterProgress = smooth(range(time, timeline.scatter, CONFIG.beat.scatter));
+        return {
+          x: WIDTH * 0.5,
+          y: HEIGHT * (0.665 - 0.36 * riseProgress - 0.035 * scatterProgress)
+        };
+      }
+
+      function smallPersonScale(time) {
+        const riseProgress = smooth(range(time, timeline.rise, CONFIG.beat.rise));
+        return 0.58 + riseProgress * 0.34;
+      }
+
+      function makeSkyStars() {
+        return Array.from({ length: 920 }, (_, index) => ({
+          x: rng(),
+          y: Math.pow(rng(), 1.08) * 0.92,
+          radius: 0.25 + rng() * (index % 41 === 0 ? 2.9 : 1.1),
+          alpha: 0.045 + rng() * 0.42,
+          twinkle: rng() * TAU,
+          warm: index % 7 === 0
+        }));
+      }
+
+      function makeHorizonDust() {
+        return Array.from({ length: 420 }, () => ({
+          x: rng(),
+          y: 0.62 + rng() * 0.25,
+          radius: 0.3 + rng() * 2.4,
+          alpha: 0.025 + rng() * 0.16,
+          drift: -0.6 + rng() * 1.2
+        }));
+      }
+
+      function makeRuins() {
+        return Array.from({ length: 54 }, (_, index) => {
+          const sideProgress = index < 27 ? index / 26 : (index - 27) / 26;
+          const baseX = index < 27 ? sideProgress * 0.42 : 0.58 + sideProgress * 0.42;
+          return {
+            x: baseX + (rng() - 0.5) * 0.016,
+            width: 0.009 + rng() * 0.026,
+            height: 0.035 + Math.pow(rng(), 1.6) * 0.19,
+            lean: -0.02 + rng() * 0.04,
+            split: rng()
+          };
+        });
+      }
+
+      function makeChartDust() {
+        return Array.from({ length: 920 }, (_, index) => ({
+          angle: rng() * TAU,
+          radius: Math.pow(rng(), 0.58),
+          size: 0.28 + rng() * (index % 49 === 0 ? 2.7 : 1.1),
+          alpha: 0.012 + rng() * 0.15,
+          drift: -0.017 + rng() * 0.034,
+          twinkle: rng() * TAU
+        }));
+      }
+
+      function makeTargetCloud() {
+        const cloud = [];
+        for (const star of STARS) {
+          const repeats = star.center ? 96 : 58;
+          for (let index = 0; index < repeats; index += 1) {
+            cloud.push({ pos: star.pos, spread: star.center ? 18 : 12, weight: star.center ? 1.2 : 1 });
+          }
+        }
+        for (const [startId, endId] of BODY_LINES) {
+          const start = BODY_POINTS[startId];
+          const end = BODY_POINTS[endId];
+          for (let index = 0; index < 16; index += 1) {
+            const progress = index / 15;
+            cloud.push({
+              pos: [lerp(start[0], end[0], progress), lerp(start[1], end[1], progress)],
+              spread: 8,
+              weight: 0.68
+            });
+          }
+        }
+        for (let index = 0; index < 180; index += 1) {
+          const angle = rng() * TAU;
+          const radius = 0.28 + rng() * 0.2;
+          cloud.push({
+            pos: [0.5 + Math.cos(angle) * radius, 0.52 + Math.sin(angle) * radius * 0.92],
+            spread: 10,
+            weight: 0.4
+          });
+        }
+        return cloud;
+      }
+
+      function makeScatterParticles() {
+        const targetCloud = makeTargetCloud();
+        return Array.from({ length: 1180 }, (_, index) => {
+          const target = targetCloud[index % targetCloud.length];
+          return {
+            target,
+            sourceX: -34 + rng() * 68,
+            sourceY: -92 + rng() * 204,
+            targetJitterX: -target.spread + rng() * target.spread * 2,
+            targetJitterY: -target.spread + rng() * target.spread * 2,
+            lag: rng() * 0.28,
+            size: 0.45 + rng() * 2.0 * target.weight,
+            arc: 44 + rng() * 150,
+            phase: rng() * TAU,
+            spiral: rng() < 0.5 ? -1 : 1
+          };
+        });
+      }
+
+      function makeGrainPoints() {
+        return Array.from({ length: 520 }, () => ({
+          x: rng() * WIDTH,
+          y: rng() * HEIGHT,
+          alpha: 0.15 + rng() * 0.85
+        }));
+      }
+
+      function draw(time, exportMode = false) {
+        const standProgress = range(time, timeline.stand, CONFIG.beat.stand);
+        const riseProgress = range(time, timeline.rise, CONFIG.beat.rise);
+        const scatterProgress = range(time, timeline.scatter, CONFIG.beat.scatter);
+        const formProgress = range(time, timeline.form, CONFIG.beat.form);
+        const namesProgress = range(time, timeline.names, CONFIG.beat.names);
+        const skyProgress = smooth(range(time, 0.55, 6.1));
+        const personCenter = smallPersonCenter(time);
+        const personScale = smallPersonScale(time);
+        const personFade = 1 - smooth(range(time, timeline.scatter - 0.2, 1.7));
+
+        drawBackground(time, skyProgress);
+        drawDistantRuins(time, skyProgress);
+        drawLightColumn(time, personCenter, riseProgress, scatterProgress);
+        drawSmallGoldenPerson(personCenter, personScale, time, personFade, standProgress, riseProgress);
+        drawScatterRays(time, scatterProgress);
+        drawScatterParticles(time, personCenter, personScale, scatterProgress);
+        drawMandala(time, formProgress, namesProgress);
+        drawChartDust(time, formProgress, namesProgress);
+        drawHumanConstellation(time, formProgress);
+        drawLabels(time, namesProgress);
+        drawGrain(exportMode);
+        drawVignette();
+
+        if (time >= timeline.freeze && !finalReached && fixedTime === null) {
+          finalReached = true;
+          notifyComplete();
+          if (!cleanMode) {
+            actions.classList.add("visible");
+            actions.setAttribute("aria-hidden", "false");
+          }
+        }
+      }
+
+      function drawBackground(time, skyProgress) {
+        const night = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        night.addColorStop(0, "#020203");
+        night.addColorStop(0.48, "#050403");
+        night.addColorStop(0.68, "#0b0704");
+        night.addColorStop(1, "#010101");
+        ctx.fillStyle = night;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        const horizonGlow = ctx.createRadialGradient(WIDTH * 0.5, HEIGHT * 0.66, 8, WIDTH * 0.5, HEIGHT * 0.66, HEIGHT * 0.58);
+        horizonGlow.addColorStop(0, rgba(CONFIG.gold.amber, 0.25 * (1 - skyProgress * 0.3)));
+        horizonGlow.addColorStop(0.22, rgba(CONFIG.gold.warm, 0.15 + skyProgress * 0.08));
+        horizonGlow.addColorStop(0.58, "rgba(44,28,13,0.09)");
+        horizonGlow.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = horizonGlow;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (const star of skyStars) {
+          const twinkle = 0.7 + 0.3 * Math.sin(time * 0.72 + star.twinkle);
+          const alpha = star.alpha * (0.24 + skyProgress * 0.96) * twinkle;
+          ctx.fillStyle = star.warm ? rgba(CONFIG.gold.amber, alpha) : `rgba(255,247,225,${alpha})`;
+          ctx.beginPath();
+          ctx.arc(star.x * WIDTH, star.y * HEIGHT, star.radius, 0, TAU);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawDistantRuins(time, skyProgress) {
+        const groundY = HEIGHT * (0.71 + skyProgress * 0.025);
+        ctx.save();
+        const ground = ctx.createLinearGradient(0, groundY - 130, 0, HEIGHT);
+        ground.addColorStop(0, "rgba(23,16,10,0)");
+        ground.addColorStop(0.4, "rgba(18,13,9,0.54)");
+        ground.addColorStop(1, "rgba(0,0,0,0.97)");
+        ctx.fillStyle = ground;
+        ctx.fillRect(0, groundY - 140, WIDTH, HEIGHT - groundY + 140);
+
+        ctx.fillStyle = "rgba(0,0,0,0.58)";
+        for (const ruin of ruins) {
+          const baseX = ruin.x * WIDTH;
+          const ruinWidth = ruin.width * WIDTH;
+          const ruinHeight = ruin.height * HEIGHT * (0.58 + 0.42 * Math.abs(ruin.x - 0.5) * 2);
+          ctx.beginPath();
+          ctx.moveTo(baseX - ruinWidth / 2, groundY + 8);
+          ctx.lineTo(baseX + ruin.lean * WIDTH, groundY - ruinHeight);
+          ctx.lineTo(baseX + ruinWidth / 2, groundY + 10);
+          ctx.closePath();
+          ctx.fill();
+          if (ruin.split > 0.7) {
+            ctx.fillRect(baseX + ruinWidth * 0.22, groundY - ruinHeight * 0.72, ruinWidth * 0.16, ruinHeight * 0.55);
+          }
+        }
+
+        ctx.globalCompositeOperation = "lighter";
+        for (const dust of horizonDust) {
+          const dustX = dust.x * WIDTH + Math.sin(time * 0.12 + dust.y * 23) * dust.drift * 16;
+          const dustY = dust.y * HEIGHT;
+          ctx.fillStyle = rgba(CONFIG.gold.warm, dust.alpha * (0.22 + skyProgress * 0.55));
+          ctx.beginPath();
+          ctx.arc(dustX, dustY, dust.radius, 0, TAU);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawLightColumn(time, center, riseProgress, scatterProgress) {
+        const alpha = (0.45 + smooth(riseProgress) * 0.55) * (1 - smooth(scatterProgress));
+        if (alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const beam = ctx.createLinearGradient(center.x, center.y - HEIGHT * 0.43, center.x, HEIGHT * 0.76);
+        beam.addColorStop(0, "rgba(255,226,180,0)");
+        beam.addColorStop(0.5, rgba(CONFIG.gold.amber, 0.15 * alpha));
+        beam.addColorStop(1, rgba(CONFIG.gold.warm, 0.18 * alpha));
+        ctx.fillStyle = beam;
+        ctx.beginPath();
+        ctx.moveTo(center.x - 84, HEIGHT * 0.76);
+        ctx.quadraticCurveTo(center.x - 26, center.y, center.x - 12, center.y - HEIGHT * 0.4);
+        ctx.lineTo(center.x + 12, center.y - HEIGHT * 0.4);
+        ctx.quadraticCurveTo(center.x + 26, center.y, center.x + 84, HEIGHT * 0.76);
+        ctx.closePath();
+        ctx.fill();
+
+        const pulse = 0.78 + 0.22 * Math.sin(time * 2.1);
+        const halo = ctx.createRadialGradient(center.x, center.y, 3, center.x, center.y, 190 + smooth(riseProgress) * 70);
+        halo.addColorStop(0, rgba(CONFIG.gold.core, 0.58 * alpha * pulse));
+        halo.addColorStop(0.3, rgba(CONFIG.gold.amber, 0.22 * alpha));
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = halo;
+        ctx.fillRect(center.x - 280, center.y - 280, 560, 560);
+        ctx.restore();
+      }
+
+      function drawSmallGoldenPerson(center, scale, time, alpha, standProgress, riseProgress) {
+        if (alpha <= 0.01) return;
+        const breath = 0.94 + 0.06 * Math.sin(time * 2.45);
+        const glow = alpha * (0.72 + smooth(riseProgress) * 0.6);
+
+        ctx.save();
+        ctx.translate(center.x, center.y);
+        ctx.scale(scale * breath, scale * breath);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = clamp(alpha);
+        ctx.shadowColor = rgba(CONFIG.gold.core, 0.86 * glow);
+        ctx.shadowBlur = 22 + smooth(riseProgress) * 18;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        const aura = ctx.createRadialGradient(0, -10, 5, 0, -10, 120);
+        aura.addColorStop(0, rgba(CONFIG.gold.core, 0.34 * glow));
+        aura.addColorStop(0.52, rgba(CONFIG.gold.warm, 0.12 * glow));
+        aura.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = aura;
+        ctx.fillRect(-140, -150, 280, 300);
+
+        ctx.strokeStyle = rgba(CONFIG.gold.core, 0.88);
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, -58, 25, 0, TAU);
+        ctx.stroke();
+
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, -32);
+        ctx.lineTo(0, 24);
+        ctx.moveTo(-32, -7);
+        ctx.lineTo(0, 4);
+        ctx.lineTo(32, -7);
+        ctx.moveTo(-22, 86);
+        ctx.lineTo(0, 24);
+        ctx.lineTo(22, 86);
+        ctx.stroke();
+
+        ctx.fillStyle = rgba(CONFIG.gold.core, 0.94);
+        for (const point of [[0, -58], [-32, -7], [32, -7], [0, 4], [-22, 86], [22, 86]]) {
+          ctx.beginPath();
+          ctx.arc(point[0], point[1], point[0] === 0 && point[1] === 4 ? 6 : 4, 0, TAU);
+          ctx.fill();
+        }
+
+        const footGlow = 1 - smooth(standProgress);
+        if (footGlow > 0.02) {
+          const pool = ctx.createRadialGradient(0, 103, 8, 0, 103, 128);
+          pool.addColorStop(0, rgba(CONFIG.gold.amber, 0.35 * footGlow));
+          pool.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = pool;
+          ctx.fillRect(-160, -20, 320, 210);
+        }
+        ctx.restore();
+      }
+
+      function drawScatterRays(time, scatterProgress) {
+        const progress = smooth(scatterProgress);
+        if (progress <= 0.02) return;
+        const center = chartPoint([0.5, 0.52]);
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (let rayIndex = 0; rayIndex < 16; rayIndex += 1) {
+          const angle = (rayIndex / 16) * TAU + Math.sin(time * 0.4) * 0.05;
+          const length = (160 + 390 * progress) * (0.6 + 0.4 * Math.sin(rayIndex * 1.7 + 2));
+          const wave = Math.sin(progress * Math.PI);
+          const endX = center.x + Math.cos(angle) * length;
+          const endY = center.y + Math.sin(angle) * length * 0.72;
+          const gradient = ctx.createLinearGradient(center.x, center.y, endX, endY);
+          gradient.addColorStop(0, rgba(CONFIG.gold.core, 0.55 * wave));
+          gradient.addColorStop(0.45, rgba(CONFIG.gold.amber, 0.2 * wave));
+          gradient.addColorStop(1, "rgba(255,210,122,0)");
+          ctx.strokeStyle = gradient;
+          ctx.lineWidth = 1.2 + wave * 2.4;
+          ctx.beginPath();
+          ctx.moveTo(center.x, center.y);
+          ctx.quadraticCurveTo(
+            center.x + Math.cos(angle + 0.35) * length * 0.38,
+            center.y + Math.sin(angle + 0.35) * length * 0.28,
+            endX,
+            endY
+          );
+          ctx.stroke();
+        }
+
+        for (let streamIndex = 0; streamIndex < STARS.length; streamIndex += 1) {
+          const star = STARS[streamIndex];
+          const target = starPoint(star);
+          const localProgress = smooth((progress * 1.22 - streamIndex * 0.035) / 0.82);
+          if (localProgress <= 0) continue;
+          const wave = Math.sin(progress * Math.PI);
+          const endX = lerp(center.x, target.x, localProgress);
+          const endY = lerp(center.y, target.y, localProgress);
+          const controlX = lerp(center.x, target.x, 0.48) + Math.sin(time * 0.9 + streamIndex) * 42;
+          const controlY = lerp(center.y, target.y, 0.48) - 60 * wave + Math.cos(streamIndex * 1.9) * 18;
+          const stream = ctx.createLinearGradient(center.x, center.y, target.x, target.y);
+          stream.addColorStop(0, rgba(CONFIG.gold.core, 0.78 * wave));
+          stream.addColorStop(0.58, rgba(CONFIG.gold.amber, 0.36 * wave));
+          stream.addColorStop(1, "rgba(255,210,122,0)");
+          ctx.strokeStyle = stream;
+          ctx.lineWidth = star.center ? 3.2 : 2.05;
+          ctx.beginPath();
+          ctx.moveTo(center.x, center.y);
+          ctx.quadraticCurveTo(controlX, controlY, endX, endY);
+          ctx.stroke();
+          drawSparkAt(endX, endY, star.center ? 5.8 : 4.1, 0.7 * wave);
+        }
+        ctx.restore();
+      }
+
+      function drawScatterParticles(time, center, scale, scatterProgress) {
+        const rawProgress = range(time, timeline.scatter + 0.1, CONFIG.beat.scatter + 0.95);
+        if (rawProgress <= 0) return;
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (const particle of scatterParticles) {
+          const progress = smooth((rawProgress - particle.lag) / (1 - particle.lag));
+          if (progress <= 0 || progress >= 1.04) continue;
+
+          const targetPoint = chartPoint(particle.target.pos);
+          const startX = center.x + particle.sourceX * scale;
+          const startY = center.y + particle.sourceY * scale;
+          const endX = targetPoint.x + particle.targetJitterX;
+          const endY = targetPoint.y + particle.targetJitterY;
+          const arcWave = Math.sin(progress * Math.PI) * particle.arc * particle.spiral;
+          const curveX = Math.sin(progress * Math.PI + particle.phase) * arcWave;
+          const curveY = -Math.sin(progress * Math.PI) * particle.arc * 0.35;
+          const particleX = lerp(startX, endX, easeInOut(progress)) + curveX;
+          const particleY = lerp(startY, endY, easeOut(progress)) + curveY;
+          const alpha = (1 - Math.max(0, progress - 0.88) / 0.12) * (0.38 + particle.target.weight * 0.45);
+
+          ctx.fillStyle = rgba(CONFIG.gold.core, alpha);
+          ctx.beginPath();
+          ctx.arc(particleX, particleY, particle.size * (0.7 + progress * 0.7), 0, TAU);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawMandala(time, formProgress, namesProgress) {
+        const progress = smooth(range(time, timeline.form + 0.05, 2.9));
+        if (progress <= 0) return;
+
+        const self = starPoint(STAR_BY_ID.get("self"));
+        const radius = mandalaRadius();
+        const rotation = time * CONFIG.mandala.rotSpeed * Math.PI / 180;
+        const settle = 1 - smooth(range(time, timeline.freeze - 1.3, 2.2)) * 0.12;
+
+        ctx.save();
+        ctx.translate(self.x, self.y);
+        ctx.rotate(rotation);
+        ctx.scale(settle, settle);
+        ctx.globalCompositeOperation = "lighter";
+
+        for (const [ringIndex, ringScale] of CONFIG.mandala.rings.entries()) {
+          const ringRadius = radius * ringScale;
+          ctx.strokeStyle = rgba(CONFIG.gold.warm, (0.2 + ringIndex * 0.062) * progress);
+          ctx.lineWidth = ringIndex === 0 ? 1.35 : 0.9;
+          ctx.beginPath();
+          ctx.arc(0, 0, ringRadius, 0, TAU * progress);
+          ctx.stroke();
+        }
+
+        ctx.strokeStyle = rgba(CONFIG.gold.amber, 0.31 * progress);
+        ctx.lineWidth = 0.85;
+        for (let tickIndex = 0; tickIndex < CONFIG.mandala.ticks; tickIndex += 1) {
+          const angle = (tickIndex / CONFIG.mandala.ticks) * TAU;
+          const tickProgress = smooth(progress * 1.18 - tickIndex / CONFIG.mandala.ticks * 0.22);
+          if (tickProgress <= 0) continue;
+          const innerRadius = radius * (tickIndex % 6 === 0 ? 0.86 : 0.91);
+          const outerRadius = radius * (tickIndex % 6 === 0 ? 1.04 : 0.985);
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(angle) * innerRadius, Math.sin(angle) * innerRadius);
+          ctx.lineTo(Math.cos(angle) * outerRadius * tickProgress, Math.sin(angle) * outerRadius * tickProgress);
+          ctx.stroke();
+        }
+
+        ctx.strokeStyle = rgba(CONFIG.gold.warm, 0.32 * progress);
+        for (let petalIndex = 0; petalIndex < 8; petalIndex += 1) {
+          const angle = (petalIndex / 8) * TAU;
+          const petalRadius = radius * 0.95;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(angle) * petalRadius, Math.sin(angle) * petalRadius);
+          ctx.quadraticCurveTo(
+            Math.cos(angle + 0.12) * radius * 1.16,
+            Math.sin(angle + 0.12) * radius * 1.16,
+            Math.cos(angle + 0.34) * radius * 1.02,
+            Math.sin(angle + 0.34) * radius * 1.02
+          );
+          ctx.stroke();
+        }
+
+        const cardinalAlpha = progress * (0.16 + namesProgress * 0.12);
+        ctx.fillStyle = rgba(CONFIG.gold.core, cardinalAlpha);
+        for (let nodeIndex = 0; nodeIndex < 8; nodeIndex += 1) {
+          const angle = (nodeIndex / 8) * TAU;
+          const nodeRadius = radius * (nodeIndex % 2 === 0 ? 1 : 0.88);
+          drawSparkAt(Math.cos(angle) * nodeRadius, Math.sin(angle) * nodeRadius, nodeIndex % 2 === 0 ? 4.4 : 2.8, cardinalAlpha);
+        }
+        ctx.restore();
+      }
+
+      function drawChartDust(time, formProgress, namesProgress) {
+        const appear = smooth(range(time, timeline.scatter + 2.2, 4.6));
+        if (appear <= 0) return;
+        const self = starPoint(STAR_BY_ID.get("self"));
+        const radius = mandalaRadius() * (0.92 + namesProgress * 0.12);
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (const dust of chartDust) {
+          const angle = dust.angle + time * dust.drift;
+          const dustRadius = dust.radius * radius;
+          const dustX = self.x + Math.cos(angle) * dustRadius;
+          const dustY = self.y + Math.sin(angle) * dustRadius * 0.88;
+          const twinkle = 0.62 + 0.38 * Math.sin(time * 1.1 + dust.twinkle);
+          ctx.fillStyle = rgba(CONFIG.gold.warm, dust.alpha * appear * twinkle);
+          ctx.beginPath();
+          ctx.arc(dustX, dustY, dust.size, 0, TAU);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawHumanConstellation(time, formProgress) {
+        const appear = smooth(range(time, timeline.form - 0.18, 2.4));
+        if (appear <= 0) return;
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        for (let lineIndex = 0; lineIndex < LINES.length; lineIndex += 1) {
+          const [startId, endId] = LINES[lineIndex];
+          const localProgress = smooth((formProgress * 1.45 - lineIndex * 0.14) / 0.55);
+          if (localProgress <= 0) continue;
+          const start = starPoint(STAR_BY_ID.get(startId));
+          const end = starPoint(STAR_BY_ID.get(endId));
+          const containsDim = !reclaimed.has(startId) || !reclaimed.has(endId);
+          const alpha = (containsDim ? 0.24 : 0.62) * appear;
+          drawGrowingLine(start, end, localProgress, alpha, containsDim ? 1.2 : 1.7);
+        }
+
+        const bodyAlpha = smooth(range(time, timeline.form + 0.45, 2.5)) * 0.46;
+        for (let lineIndex = 0; lineIndex < BODY_LINES.length; lineIndex += 1) {
+          const [startId, endId] = BODY_LINES[lineIndex];
+          const localProgress = smooth((formProgress * 1.35 - lineIndex * 0.035) / 0.7);
+          if (localProgress <= 0) continue;
+          drawGrowingLine(bodyPoint(startId), bodyPoint(endId), localProgress, bodyAlpha * 0.55, 0.9);
+        }
+
+        for (const [pointId, pos] of Object.entries(BODY_POINTS)) {
+          const point = chartPoint(pos);
+          const isPrimary = STAR_BY_ID.has(pointId);
+          const radius = isPrimary ? 3.8 : 2.2;
+          const alpha = isPrimary ? 0.86 * appear : bodyAlpha;
+          drawSparkAt(point.x, point.y, radius, alpha);
+        }
+
+        drawHeadHalo(time, appear);
+        for (const star of STARS) drawStar(time, star, appear);
+        ctx.restore();
+      }
+
+      function drawGrowingLine(start, end, progress, alpha, width) {
+        const endX = lerp(start.x, end.x, progress);
+        const endY = lerp(start.y, end.y, progress);
+        const gradient = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
+        gradient.addColorStop(0, rgba(CONFIG.gold.core, alpha));
+        gradient.addColorStop(0.62, rgba(CONFIG.gold.amber, alpha * 0.78));
+        gradient.addColorStop(1, rgba(CONFIG.gold.core, 0));
+        ctx.strokeStyle = gradient;
+        ctx.lineWidth = width;
+        ctx.shadowColor = rgba(CONFIG.gold.amber, alpha * 0.8);
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+      }
+
+      function drawHeadHalo(time, appear) {
+        const head = starPoint(STAR_BY_ID.get("persona"));
+        const pulse = 0.86 + 0.14 * Math.sin(time * 1.55);
+        ctx.save();
+        ctx.strokeStyle = rgba(CONFIG.gold.core, 0.34 * appear * pulse);
+        ctx.lineWidth = 1.2;
+        ctx.shadowColor = rgba(CONFIG.gold.amber, 0.35 * appear);
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, 34 + pulse * 3, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawStar(time, star, appear) {
+        const point = starPoint(star);
+        const lit = reclaimed.has(star.id);
+        const pulse = 0.82 + 0.18 * Math.sin(time * (star.center ? 1.8 : 1.25) + star.pos[0] * 8);
+        const coreAlpha = (lit ? 0.98 : 0.28) * appear;
+        const baseRadius = 9.5 * star.radius * (star.center ? 1.1 : 1);
+        const glowRadius = (star.center ? 96 : 58) * star.radius * pulse;
+        const glow = ctx.createRadialGradient(point.x, point.y, 2, point.x, point.y, glowRadius);
+        glow.addColorStop(0, rgba(CONFIG.gold.core, 0.72 * coreAlpha));
+        glow.addColorStop(0.22, rgba(CONFIG.gold.amber, 0.38 * coreAlpha));
+        glow.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(point.x - glowRadius, point.y - glowRadius, glowRadius * 2, glowRadius * 2);
+
+        ctx.fillStyle = rgba(CONFIG.gold.core, coreAlpha);
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, baseRadius * pulse, 0, TAU);
+        ctx.fill();
+
+        drawStarFlare(point.x, point.y, baseRadius * (star.center ? 3.3 : 2.5), coreAlpha * 0.86);
+      }
+
+      function drawSparkAt(pointX, pointY, radius, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.fillStyle = rgba(CONFIG.gold.core, alpha);
+        ctx.beginPath();
+        ctx.arc(pointX, pointY, radius, 0, TAU);
+        ctx.fill();
+      }
+
+      function drawStarFlare(pointX, pointY, length, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.strokeStyle = rgba(CONFIG.gold.core, alpha);
+        ctx.lineWidth = 0.75;
+        ctx.shadowColor = rgba(CONFIG.gold.core, alpha);
+        ctx.shadowBlur = 7;
+        ctx.beginPath();
+        ctx.moveTo(pointX - length, pointY);
+        ctx.lineTo(pointX + length, pointY);
+        ctx.moveTo(pointX, pointY - length);
+        ctx.lineTo(pointX, pointY + length);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawLabels(time, namesProgress) {
+        if (namesProgress <= 0) return;
+        const fadeOut = 0;
+        const labelProgress = namesProgress * (CONFIG.names.order.length + 1.5);
+
+        ctx.save();
+        ctx.font = "32px KaiTi, STKaiti, FZKai-Z03, Songti SC, SimSun, serif";
+        ctx.textBaseline = "middle";
+        ctx.shadowColor = rgba(CONFIG.gold.amber, 0.72);
+        ctx.shadowBlur = 12;
+
+        for (let labelIndex = 0; labelIndex < CONFIG.names.order.length; labelIndex += 1) {
+          const id = CONFIG.names.order[labelIndex];
+          const star = STAR_BY_ID.get(id);
+          const point = starPoint(star);
+          const offset = LABEL_OFFSETS[id];
+          const localProgress = smooth((labelProgress - labelIndex) / 0.78);
+          const lit = reclaimed.has(id);
+          const alpha = localProgress * (1 - fadeOut) * (lit ? 0.92 : 0.38);
+          if (alpha <= 0.01) continue;
+
+          ctx.globalAlpha = alpha;
+          ctx.textAlign = offset.align;
+          ctx.fillStyle = lit ? rgba(CONFIG.gold.core, 0.96) : rgba(CONFIG.gold.warm, 0.54);
+          drawBrushLabel(star.name, point.x + offset.offsetX, point.y + offset.offsetY);
+        }
+        ctx.restore();
+      }
+
+      function drawBrushLabel(text, pointX, pointY) {
+        ctx.fillText(text, pointX, pointY);
+        ctx.save();
+        ctx.globalAlpha *= 0.16;
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = rgba(CONFIG.gold.core, 0.8);
+        ctx.strokeText(text, pointX, pointY);
+        ctx.restore();
+      }
+
+      function drawGrain(exportMode) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.fillStyle = "rgba(255,230,190,0.55)";
+        ctx.globalAlpha = exportMode ? 0.045 : 0.035;
+        for (const grain of grainPoints) {
+          ctx.globalAlpha = (exportMode ? 0.055 : 0.04) * grain.alpha;
+          ctx.fillRect(grain.x, grain.y, 1, 1);
+        }
+        ctx.restore();
+      }
+
+      function drawVignette() {
+        const vignette = ctx.createRadialGradient(WIDTH * 0.5, HEIGHT * 0.52, HEIGHT * 0.18, WIDTH * 0.5, HEIGHT * 0.52, HEIGHT * 0.78);
+        vignette.addColorStop(0, "rgba(0,0,0,0)");
+        vignette.addColorStop(0.63, "rgba(0,0,0,0.22)");
+        vignette.addColorStop(1, "rgba(0,0,0,0.92)");
+        ctx.fillStyle = vignette;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      }
+
+      function loop(now) {
+        const time = fixedTime !== null ? fixedTime : (now - startTime) / 1000;
+        draw(time);
+        document.body.dataset.rendered = time.toFixed(2);
+        if (fixedTime === null) requestAnimationFrame(loop);
+      }
+
+      function notifyComplete() {
+        if (completionNotified) return;
+        completionNotified = true;
+        window.parent?.postMessage({ type: "shadow-ending-complete" }, "*");
+      }
+
+      function jumpToFreeze() {
+        fixedTime = timeline.freeze + 1.2;
+        draw(fixedTime);
+        if (!cleanMode) {
+          actions.classList.add("visible");
+          actions.setAttribute("aria-hidden", "false");
+        }
+      }
+
+      canvas.addEventListener("dblclick", jumpToFreeze);
+      canvas.addEventListener("touchend", (() => {
+        let lastTap = 0;
+        return (event) => {
+          const now = Date.now();
+          if (now - lastTap < 330) {
+            event.preventDefault();
+            jumpToFreeze();
+          }
+          lastTap = now;
+        };
+      })(), { passive: false });
+
+      restartButton.addEventListener("click", () => {
+        fixedTime = null;
+        startTime = performance.now();
+        finalReached = false;
+        completionNotified = false;
+        actions.classList.remove("visible");
+        actions.setAttribute("aria-hidden", "true");
+        requestAnimationFrame(loop);
+      });
+
+      saveButton.addEventListener("click", () => {
+        draw(timeline.freeze + 1.8, true);
+        const link = document.createElement("a");
+        link.download = "ying-ending-star-chart.png";
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+      });
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

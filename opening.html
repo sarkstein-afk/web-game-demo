@@ -1,0 +1,1914 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>影 - 开场动画</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #020202;
+        --text: #f6ead5;
+        --muted: rgba(246, 234, 213, 0.66);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        touch-action: none;
+        user-select: none;
+      }
+
+      #game {
+        display: block;
+        width: 100vw;
+        height: 100dvh;
+        background: #020202;
+      }
+
+      .rotate-hint {
+        position: fixed;
+        inset: 0;
+        z-index: 4;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background:
+          radial-gradient(circle at 50% 42%, rgba(244, 208, 150, 0.22), transparent 24%),
+          #030303;
+        text-align: center;
+      }
+
+      .rotate-hint__box {
+        width: min(320px, 86vw);
+        border: 1px solid rgba(246, 234, 213, 0.16);
+        border-radius: 10px;
+        padding: 20px 18px;
+        background: rgba(10, 9, 8, 0.76);
+        box-shadow: 0 24px 90px rgba(0, 0, 0, 0.55);
+      }
+
+      .rotate-hint strong {
+        display: block;
+        margin-bottom: 8px;
+        color: var(--text);
+        font-size: 18px;
+        letter-spacing: 0.04em;
+      }
+
+      .rotate-hint span {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.7;
+      }
+
+      @media (orientation: portrait) {
+        .rotate-hint {
+          display: flex;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game" aria-label="影 opening animation"></canvas>
+    <div class="rotate-hint" aria-hidden="true">
+      <div class="rotate-hint__box">
+        <strong>请横屏观看</strong>
+        <span>开场动画按手机横屏构图制作。</span>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        "use strict";
+
+        var CONFIG = {
+          logicalWidth: 844,
+          logicalHeight: 390,
+          dprMax: 2,
+          duration: 19.2,
+          groundY: 306,
+          palette: {
+            black: "#020202",
+            skyTop: "#17130f",
+            skyMid: "#5b5248",
+            skyLow: "#221d18",
+            warm: "#f8deb0",
+            warmHot: "#fff4d0",
+            shadow: "#030303",
+            coolEye: "#d8f1ff",
+          },
+          timing: {
+            emergeEnd: 3.0,
+            revealEnd: 6.0,
+            shadowEnd: 8.0,
+            peelEnd: 10.2,
+            riseEnd: 11.8,
+            snapEnd: 12.4,
+            reachEnd: 13.4,
+            panicEnd: 13.8,
+            scatterEnd: 15.2,
+            settleEnd: 16.4,
+            chapterEnd: 19.2,
+          },
+        };
+
+        var canvas = document.getElementById("game");
+        var ctx = canvas.getContext("2d", { alpha: false });
+        var query = new URLSearchParams(window.location.search);
+        var debugEnabled = query.get("debug") === "1";
+        var captureValue = query.get("capture");
+        var hasFixedFrame = debugEnabled && (captureValue !== null || query.has("t"));
+        var debugTime = hasFixedFrame ? Number(captureValue !== null ? captureValue : query.get("t")) : NaN;
+        var fixedTime = Number.isFinite(debugTime) ? Math.max(0, Math.min(CONFIG.duration, debugTime)) : null;
+        var captureMode = debugEnabled && captureValue !== null;
+        var startedAt = performance.now();
+        var lastTime = startedAt;
+        var elapsed = fixedTime === null ? 0 : fixedTime;
+        var frameCount = 0;
+        var dpr = 1;
+        var view = { width: 1, height: 1, scale: 1, ox: 0, oy: 0 };
+        var audio = null;
+        var skipTap = { time: 0, x: 0, y: 0 };
+        var completionNotified = false;
+        var grainSeed = makeNoisePoints(360, 19);
+        var dustSeed = makeNoisePoints(170, 73);
+        var streakSeed = makeNoisePoints(90, 211);
+        var washSeed = makeNoisePoints(130, 337);
+        var filamentSeed = makeNoisePoints(72, 509);
+        var shards = makeShards();
+        var STORY_TEXT = {
+          title: "影",
+          titleEn: "SHADOW",
+          promise: "你无法打败、只能接纳的游戏。",
+          promiseEn: "A GAME ABOUT SHADOW AND SELF",
+          threshold: "你身后，有一个你从不回头看的自己。",
+          chapter: "贪婪",
+          chapterLine: "你拼命想要的，从未填满你。",
+        };
+
+        function clamp(value, min, max) {
+          return Math.max(min, Math.min(max, value));
+        }
+
+        function lerp(a, b, t) {
+          return a + (b - a) * t;
+        }
+
+        function smooth(t) {
+          t = clamp(t, 0, 1);
+          return t * t * (3 - 2 * t);
+        }
+
+        function easeOut(t) {
+          return 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+        }
+
+        function easeInOut(t) {
+          t = clamp(t, 0, 1);
+          return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        }
+
+        function phase(a, b, time) {
+          return clamp((time - a) / (b - a), 0, 1);
+        }
+
+        function fadeWindow(time, start, holdEnd, end) {
+          return smooth(phase(start, start + 0.62, time)) * (1 - smooth(phase(holdEnd, end, time)));
+        }
+
+        function brushFont(size, weight) {
+          return (weight || 400) + " " + size + "px 'STKaiti', 'KaiTi', 'Kaiti SC', 'FangSong', 'Microsoft YaHei', serif";
+        }
+
+        function makeNoisePoints(count, seedValue) {
+          var points = [];
+          var seed = seedValue || 19;
+          for (var i = 0; i < count; i += 1) {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            var x = (seed % 10000) / 10000;
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            var y = (seed % 10000) / 10000;
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            var a = 0.04 + ((seed % 1000) / 1000) * 0.08;
+            points.push({ x: x, y: y, a: a });
+          }
+          return points;
+        }
+
+        function makeShards() {
+          return [
+            { x0: 540, y0: 300, x1: 520, y1: 176, s: 0.72, r: -0.18, delay: 0.00, smear: 1.24 },
+            { x0: 540, y0: 300, x1: 676, y1: 236, s: 0.82, r: 0.62, delay: 0.04, smear: 1.52 },
+            { x0: 540, y0: 300, x1: 620, y1: 326, s: 0.76, r: -0.42, delay: 0.08, smear: 1.34 },
+            { x0: 540, y0: 300, x1: 742, y1: 184, s: 0.54, r: 1.08, delay: 0.12, smear: 0.96 },
+            { x0: 540, y0: 300, x1: 462, y1: 286, s: 0.48, r: -0.92, delay: 0.16, smear: 0.88 },
+          ];
+        }
+
+        function resize() {
+          dpr = Math.min(window.devicePixelRatio || 1, CONFIG.dprMax);
+          view.width = Math.max(1, window.innerWidth);
+          view.height = Math.max(1, window.innerHeight);
+          canvas.width = Math.floor(view.width * dpr);
+          canvas.height = Math.floor(view.height * dpr);
+          canvas.style.width = view.width + "px";
+          canvas.style.height = view.height + "px";
+          view.scale = Math.min(view.width / CONFIG.logicalWidth, view.height / CONFIG.logicalHeight);
+          view.ox = (view.width - CONFIG.logicalWidth * view.scale) * 0.5;
+          view.oy = (view.height - CONFIG.logicalHeight * view.scale) * 0.5;
+        }
+
+        function toScene() {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = CONFIG.palette.black;
+          ctx.fillRect(0, 0, view.width, view.height);
+          ctx.translate(view.ox, view.oy);
+          ctx.scale(view.scale, view.scale);
+        }
+
+        function initAudio() {
+          if (audio) return;
+          var AudioContext = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContext) return;
+          var ac = new AudioContext();
+          var master = ac.createGain();
+          master.gain.value = 0.18;
+          master.connect(ac.destination);
+          audio = { ac: ac, master: master, lastPulse: -1 };
+        }
+
+        function tone(freq, start, duration, gain, type) {
+          if (!audio) return;
+          var ac = audio.ac;
+          var osc = ac.createOscillator();
+          var env = ac.createGain();
+          osc.type = type || "sine";
+          osc.frequency.setValueAtTime(freq, start);
+          env.gain.setValueAtTime(0.0001, start);
+          env.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), start + 0.015);
+          env.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+          osc.connect(env);
+          env.connect(audio.master);
+          osc.start(start);
+          osc.stop(start + duration + 0.02);
+        }
+
+        function updateAudio(time) {
+          if (!audio) return;
+          if (audio.ac.state === "suspended") audio.ac.resume();
+          var pulse = -1;
+          if (time < 3) pulse = Math.floor(time / 1.15);
+          if (time > 8 && time < 10.2) pulse = 10 + Math.floor((time - 8) / 0.55);
+          if (time > 11.74 && time < 12.08) pulse = 30;
+          if (time > 13.35 && time < 13.72) pulse = 40;
+          if (pulse !== -1 && pulse !== audio.lastPulse) {
+            audio.lastPulse = pulse;
+            var now = audio.ac.currentTime;
+            if (pulse === 30) {
+              tone(72, now, 0.24, 0.22, "sawtooth");
+              tone(166, now + 0.03, 0.12, 0.13, "triangle");
+            } else if (pulse === 40) {
+              tone(220, now, 0.12, 0.11, "square");
+              tone(88, now + 0.02, 0.38, 0.18, "sawtooth");
+            } else {
+              tone(58, now, 0.18, 0.12, "sine");
+              tone(92, now + 0.08, 0.14, 0.06, "triangle");
+            }
+          }
+        }
+
+        function drawBackground(time) {
+          var reveal = smooth(phase(0.7, 5.2, time));
+          var lightX = lightFigureX(time);
+          var lightY = figureY(time) - 44;
+          var firstPulse = time < 3 ? 0.65 + Math.sin(time * 8) * 0.12 : 1;
+          var glow = reveal * firstPulse;
+
+          var sky = ctx.createLinearGradient(0, 0, 0, CONFIG.logicalHeight);
+          sky.addColorStop(0, "rgb(7, 7, 6)");
+          sky.addColorStop(0.42, "rgb(" + Math.round(18 + 65 * reveal) + "," + Math.round(16 + 58 * reveal) + "," + Math.round(14 + 50 * reveal) + ")");
+          sky.addColorStop(1, "rgb(8, 7, 6)");
+          ctx.fillStyle = sky;
+          ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          var halo = ctx.createRadialGradient(lightX, lightY, 0, lightX, lightY, 245);
+          halo.addColorStop(0, "rgba(255, 235, 193," + (0.82 * glow) + ")");
+          halo.addColorStop(0.18, "rgba(245, 211, 164," + (0.42 * glow) + ")");
+          halo.addColorStop(0.5, "rgba(166, 141, 115," + (0.15 * glow) + ")");
+          halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+          ctx.fillStyle = halo;
+          ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+          ctx.restore();
+
+          drawRuins(reveal);
+          drawGround(reveal);
+          drawMist(reveal, lightX, lightY, time);
+          drawArtDirectionPass(time, reveal, lightX, lightY);
+        }
+
+        function drawRuins(alpha) {
+          if (alpha <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = alpha * 0.44;
+          ctx.fillStyle = "#151412";
+          ctx.filter = "blur(1.35px)";
+
+          function terrace(x, baseY, dir, scale, tiers) {
+            for (var i = 0; i < tiers; i += 1) {
+              var w = (94 - i * 16) * scale;
+              var h = (16 + (i % 2) * 6) * scale;
+              var y = baseY - i * 18 * scale - h;
+              var bx = dir > 0 ? x + i * 22 * scale : x - w - i * 22 * scale;
+              ctx.fillRect(bx, y, w, h);
+              ctx.fillRect(bx + dir * 10 * scale, y - 9 * scale, w * 0.55, 9 * scale);
+            }
+          }
+
+          terrace(6, 268, 1, 0.86, 5);
+          terrace(88, 262, 1, 0.72, 4);
+          terrace(176, 270, 1, 0.58, 3);
+          terrace(838, 268, -1, 0.86, 5);
+          terrace(754, 260, -1, 0.72, 4);
+          terrace(670, 270, -1, 0.58, 3);
+
+          ctx.globalAlpha = alpha * 0.22;
+          ctx.fillStyle = "#2c2925";
+          terrace(48, 252, 1, 0.62, 4);
+          terrace(790, 252, -1, 0.62, 4);
+
+          ctx.filter = "none";
+
+          ctx.globalAlpha = alpha * 0.20;
+          ctx.fillStyle = "#9b8d7a";
+          var ledges = [
+            [28, 232, 108], [74, 249, 72], [132, 221, 64], [646, 232, 108],
+            [704, 249, 72], [760, 221, 64], [236, 252, 56], [552, 252, 56],
+          ];
+          ledges.forEach(function (l) {
+            ctx.fillRect(l[0], l[1], l[2], 1);
+            ctx.fillRect(l[0] + 6, l[1] + 5, l[2] * 0.55, 1);
+          });
+
+          ctx.globalAlpha = alpha * 0.30;
+          ctx.strokeStyle = "#0b0a09";
+          ctx.lineWidth = 2;
+          for (var j = 0; j < 15; j += 1) {
+            var x = j < 8 ? 18 + j * 18 : 804 - (j - 8) * 20;
+            var h = 9 + (j % 5) * 4;
+            ctx.beginPath();
+            ctx.moveTo(x, CONFIG.groundY + 1);
+            ctx.lineTo(x + (j % 2 ? 4 : -4), CONFIG.groundY - h);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        function drawGround(alpha) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0.15, alpha);
+          var g = ctx.createLinearGradient(0, CONFIG.groundY - 30, 0, CONFIG.logicalHeight);
+          g.addColorStop(0, "rgba(27, 24, 20, 0.34)");
+          g.addColorStop(0.28, "rgba(19, 17, 14, 0.95)");
+          g.addColorStop(1, "rgba(5, 5, 4, 1)");
+          ctx.fillStyle = g;
+          ctx.fillRect(0, CONFIG.groundY - 22, CONFIG.logicalWidth, CONFIG.logicalHeight - CONFIG.groundY + 22);
+          ctx.globalAlpha = alpha * 0.18;
+          ctx.strokeStyle = "rgba(235, 211, 174, 0.22)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, CONFIG.groundY - 21.5);
+          ctx.bezierCurveTo(190, CONFIG.groundY - 24, 510, CONFIG.groundY - 20, CONFIG.logicalWidth, CONFIG.groundY - 22.5);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(234, 208, 169, " + (0.045 * alpha) + ")";
+          ctx.lineWidth = 1;
+          for (var i = 0; i < 6; i += 1) {
+            var y = CONFIG.groundY + 5 + i * 10;
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.bezierCurveTo(200, y - 4, 450, y + 3, CONFIG.logicalWidth, y - 1);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = alpha * 0.34;
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+          ctx.lineWidth = 1;
+          dustSeed.forEach(function (p, i) {
+            if (i % 2 !== 0) return;
+            var x = p.x * CONFIG.logicalWidth;
+            var y = CONFIG.groundY - 10 + p.y * 66;
+            var len = 9 + (i % 9) * 6;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.quadraticCurveTo(x + len * 0.42, y - 2 + (i % 2) * 4, x + len, y + (i % 3) - 1);
+            ctx.stroke();
+          });
+          ctx.globalAlpha = alpha * 0.12;
+          ctx.strokeStyle = "rgba(220, 196, 158, 0.42)";
+          streakSeed.forEach(function (p, i) {
+            if (i % 4 !== 0) return;
+            var x = p.x * CONFIG.logicalWidth;
+            var y = CONFIG.groundY - 12 + p.y * 38;
+            var len = 10 + (i % 5) * 7;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + len, y - 1 + (i % 3));
+            ctx.stroke();
+          });
+          drawGrass(alpha);
+          ctx.restore();
+        }
+
+        function drawGrass(alpha) {
+          ctx.save();
+          ctx.globalAlpha = alpha * 0.45;
+          ctx.strokeStyle = "#050505";
+          ctx.lineWidth = 1.4;
+          var clusters = [35, 76, 612, 742, 806];
+          clusters.forEach(function (base, c) {
+            for (var i = 0; i < 10; i += 1) {
+              var x = base + i * 3.4;
+              var h = 10 + ((i * 7 + c * 5) % 16);
+              ctx.beginPath();
+              ctx.moveTo(x, CONFIG.groundY + 2);
+              ctx.quadraticCurveTo(x + (i % 2 ? 6 : -5), CONFIG.groundY - h * 0.62, x + (i % 3 - 1) * 5, CONFIG.groundY - h);
+              ctx.stroke();
+            }
+          });
+          ctx.restore();
+        }
+
+        function drawMist(alpha, cx, cy, time) {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          var band = ctx.createLinearGradient(0, 110, 0, 305);
+          band.addColorStop(0, "rgba(214, 198, 174, 0.035)");
+          band.addColorStop(0.46, "rgba(222, 207, 184, 0.20)");
+          band.addColorStop(1, "rgba(20, 18, 16, 0.035)");
+          ctx.fillStyle = band;
+          ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+
+          ctx.globalCompositeOperation = "lighter";
+          var fog = ctx.createRadialGradient(cx + 18, cy + 22, 20, cx + 18, cy + 22, 330);
+          fog.addColorStop(0, "rgba(255, 230, 184, 0.12)");
+          fog.addColorStop(0.65, "rgba(145, 134, 119, 0.05)");
+          fog.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = fog;
+          ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+
+          ctx.fillStyle = "#fff0c4";
+          dustSeed.forEach(function (p, i) {
+            var px = p.x * CONFIG.logicalWidth;
+            var py = 66 + p.y * 232;
+            var nearLight = 1 - clamp(Math.hypot(px - cx, py - cy) / 340, 0, 1);
+            var drift = Math.sin(time * 0.45 + i * 1.37) * 3.2;
+            var a = alpha * (0.018 + nearLight * 0.16) * (0.72 + Math.sin(time * 1.7 + i) * 0.28);
+            if (a <= 0.015) return;
+            ctx.globalAlpha = a;
+            ctx.beginPath();
+            ctx.arc(px + drift, py + Math.cos(time * 0.35 + i) * 1.8, 0.42 + (i % 4) * 0.18, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          ctx.globalCompositeOperation = "source-over";
+          ctx.strokeStyle = "rgba(246, 225, 190, 0.11)";
+          streakSeed.forEach(function (p, i) {
+            if (i % 3 !== 0) return;
+            var x = p.x * CONFIG.logicalWidth + Math.sin(time * 0.18 + i) * 1.5;
+            var y = 34 + p.y * 276;
+            ctx.globalAlpha = alpha * (0.05 + p.a * 0.55);
+            ctx.lineWidth = i % 5 === 0 ? 1.2 : 0.65;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + (i % 2 ? 2 : -2), y + 22 + (i % 7) * 5);
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+
+        function drawArtDirectionPass(time, alpha, cx, cy) {
+          if (alpha <= 0.01) return;
+          var rupture = smooth(phase(10.0, 15.2, time));
+          var titleDark = 1 - smooth(phase(0.0, 3.0, time));
+          ctx.save();
+
+          ctx.globalAlpha = alpha * (0.22 + rupture * 0.18);
+          var rightWash = ctx.createLinearGradient(260, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+          rightWash.addColorStop(0, "rgba(0,0,0,0)");
+          rightWash.addColorStop(0.52, "rgba(0,0,0," + (0.10 + rupture * 0.16) + ")");
+          rightWash.addColorStop(1, "rgba(0,0,0," + (0.42 + rupture * 0.18) + ")");
+          ctx.fillStyle = rightWash;
+          ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+
+          ctx.globalCompositeOperation = "lighter";
+          ctx.globalAlpha = alpha * (0.10 + titleDark * 0.10);
+          var beam = ctx.createLinearGradient(cx - 120, 0, cx + 85, CONFIG.groundY + 20);
+          beam.addColorStop(0, "rgba(255,236,198,0)");
+          beam.addColorStop(0.46, "rgba(255,230,184,0.46)");
+          beam.addColorStop(1, "rgba(255,204,126,0)");
+          ctx.fillStyle = beam;
+          ctx.beginPath();
+          ctx.moveTo(cx - 118, 0);
+          ctx.lineTo(cx + 96, 0);
+          ctx.lineTo(cx + 52, CONFIG.groundY + 10);
+          ctx.lineTo(cx - 94, CONFIG.groundY + 10);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.globalCompositeOperation = "source-over";
+          washSeed.forEach(function (p, i) {
+            if (i % 3 === 0) return;
+            var local = alpha * (0.018 + p.a * 0.12) * (0.75 + rupture * 0.55);
+            if (local <= 0.015) return;
+            var x = p.x * CONFIG.logicalWidth + Math.sin(time * 0.11 + i) * 8;
+            var y = 38 + p.y * 250;
+            var len = 42 + (i % 11) * 13;
+            ctx.globalAlpha = local;
+            ctx.strokeStyle = i % 2 ? "rgba(255,235,204,0.52)" : "rgba(0,0,0,0.62)";
+            ctx.lineWidth = 0.45 + (i % 5) * 0.22;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.bezierCurveTo(x + len * 0.25, y - 4, x + len * 0.62, y + 6, x + len, y + Math.sin(i) * 4);
+            ctx.stroke();
+          });
+
+          ctx.restore();
+        }
+
+        function lightFigureX(time) {
+          if (time < 6.0) return CONFIG.logicalWidth * 0.5;
+          if (time < 7.85) return CONFIG.logicalWidth * 0.5;
+          if (time < 8.65) return lerp(CONFIG.logicalWidth * 0.5, 260, easeInOut(phase(7.85, 8.65, time)));
+          return 260;
+        }
+
+        function figureY(time) {
+          return CONFIG.groundY - 2;
+        }
+
+        function drawLightFigure(time) {
+          var reveal = smooth(phase(2.85, 4.1, time));
+          if (reveal <= 0.01) return;
+          var x = lightFigureX(time);
+          var y = figureY(time);
+          var glowPulse = 1 + Math.sin(time * 4.8) * 0.035;
+          var shrink = time > 11.8 && time < 12.4 ? 1 - 0.12 * Math.sin(phase(11.8, 12.4, time) * Math.PI) : 1;
+          var reach = smooth(phase(11.85, 12.35, time)) * (1 - smooth(phase(13.75, 15.0, time)));
+          drawFigure({
+            x: x,
+            y: y,
+            scale: 1.28 * shrink,
+            alpha: reveal,
+            light: true,
+            glow: reveal * glowPulse,
+            reach: reach,
+            pose: reach > 0.08 ? "profileReach" : "front",
+            facing: 1,
+          });
+        }
+
+        function drawProfileFigure(opts) {
+          var x = opts.x;
+          var y = opts.y;
+          var s = opts.scale || 1;
+          var alpha = opts.alpha === undefined ? 1 : opts.alpha;
+          var reach = opts.reach || 0;
+          var facing = opts.facing || 1;
+          var isLight = !!opts.light;
+          var reaching = opts.pose === "profileReach";
+          var lean = reaching ? 0.46 * smooth(reach) : 0.12;
+          var crouch = reaching ? 1.4 * smooth(reach) : 0;
+          var headR = 18.7 * s;
+          var headX = x + facing * (3.5 + 8.5 * lean) * s;
+          var headY = y - (61 - crouch * 0.55) * s;
+          var neckX = x + facing * (1.8 + 8.0 * lean) * s;
+          var shoulderY = y - (43.0 - crouch) * s;
+          var hemY = y - (8.4 - crouch * 0.35) * s;
+          var footY = y + 9.4 * s;
+          var armY = y - (32.0 - crouch) * s;
+          var handX = x + facing * (18 + 43 * reach) * s;
+          var handY = armY - (2 + 9 * reach) * s;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          if (opts.ground !== false) {
+            ctx.save();
+            ctx.globalAlpha *= isLight ? 0.34 : 0.46;
+            ctx.fillStyle = "#000";
+            ctx.filter = "blur(" + (isLight ? 1.3 : 2.2) + "px)";
+            ctx.beginPath();
+            ctx.ellipse(x + facing * (7 + 15 * lean) * s, y + 7.0 * s, (isLight ? 18 : 32) * s, (isLight ? 4.2 : 8.8) * s, -0.02, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          if (isLight) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            var glowSize = 104 * s * (opts.glow || 1);
+            var outer = ctx.createRadialGradient(headX, headY + 11 * s, 0, headX, headY + 11 * s, glowSize);
+            outer.addColorStop(0, "rgba(255, 246, 220, 0.94)");
+            outer.addColorStop(0.20, "rgba(255, 225, 177, 0.34)");
+            outer.addColorStop(0.58, "rgba(246, 197, 121, 0.075)");
+            outer.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = outer;
+            ctx.beginPath();
+            ctx.arc(headX, headY + 11 * s, glowSize, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          ctx.save();
+          ctx.strokeStyle = isLight ? "#fff1cf" : "#020202";
+          ctx.lineWidth = isLight ? 1.75 * s : 2.65 * s;
+          if (isLight) {
+            ctx.shadowColor = "rgba(255, 238, 202, 0.74)";
+            ctx.shadowBlur = 4.0 * s;
+          }
+          ctx.beginPath();
+          ctx.moveTo(neckX - facing * 4.0 * s, armY);
+          ctx.quadraticCurveTo(x - facing * 7 * s, y - 22 * s, x - facing * 8.5 * s, y - 13.5 * s);
+          ctx.moveTo(neckX + facing * 4.0 * s, armY - 1 * s);
+          if (reaching) {
+            ctx.bezierCurveTo(
+              x + facing * (18 + 11 * reach) * s,
+              armY - (1 + 7 * reach) * s,
+              x + facing * (35 + 22 * reach) * s,
+              armY - (2 + 9 * reach) * s,
+              handX,
+              handY
+            );
+          } else {
+            ctx.quadraticCurveTo(x + facing * 9.0 * s, y - 22.5 * s, x + facing * 7.0 * s, y - 13.5 * s);
+          }
+          ctx.moveTo(x - facing * 2.2 * s, hemY - 0.5 * s);
+          ctx.quadraticCurveTo(x - facing * (2 + 7 * lean) * s, y + 1.5 * s, x - facing * (5.8 + 2 * lean) * s, footY);
+          ctx.moveTo(x + facing * 3.0 * s, hemY - 0.5 * s);
+          ctx.quadraticCurveTo(x + facing * (5.5 + 12 * lean) * s, y + 1.0 * s, x + facing * (8.4 + 9 * lean) * s, footY);
+          ctx.stroke();
+          if (reaching && isLight) {
+            ctx.fillStyle = "#fff4d8";
+            ctx.beginPath();
+            ctx.arc(handX, handY, 1.9 * s, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          ctx.save();
+          var bodyFill;
+          if (isLight) {
+            bodyFill = ctx.createLinearGradient(x, shoulderY, x, hemY);
+            bodyFill.addColorStop(0, "#fffdf0");
+            bodyFill.addColorStop(0.56, "#fff0cc");
+            bodyFill.addColorStop(1, "#f0c67f");
+            ctx.fillStyle = bodyFill;
+            ctx.strokeStyle = "#fff8df";
+            ctx.lineWidth = 1.25 * s;
+            ctx.shadowColor = "rgba(255, 230, 188, 0.72)";
+            ctx.shadowBlur = 5.2 * s;
+          } else {
+            bodyFill = ctx.createLinearGradient(x, shoulderY, x, hemY);
+            bodyFill.addColorStop(0, "#111111");
+            bodyFill.addColorStop(0.52, "#050505");
+            bodyFill.addColorStop(1, "#010101");
+            ctx.fillStyle = bodyFill;
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 1.2 * s;
+          }
+          ctx.beginPath();
+          ctx.moveTo(neckX - facing * 4.0 * s, shoulderY);
+          ctx.bezierCurveTo(x - facing * 7.5 * s, y - 33.0 * s, x - facing * 8.2 * s, y - 17.0 * s, x - facing * 6.0 * s, hemY);
+          ctx.lineTo(x + facing * (9.0 + 9.0 * lean) * s, hemY);
+          ctx.bezierCurveTo(x + facing * (12.0 + 11.0 * lean) * s, y - 17.5 * s, neckX + facing * 8.5 * s, y - 34.5 * s, neckX + facing * 4.0 * s, shoulderY);
+          ctx.bezierCurveTo(neckX + facing * 2.0 * s, y - 44.8 * s, neckX - facing * 2.4 * s, y - 44.4 * s, neckX - facing * 4.0 * s, shoulderY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+
+          if (isLight) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.strokeStyle = "rgba(255, 252, 232, 0.94)";
+            ctx.lineWidth = 1.25 * s;
+            ctx.shadowColor = "rgba(255, 239, 204, 0.88)";
+            ctx.shadowBlur = 3.0 * s;
+            ctx.beginPath();
+            ctx.moveTo(neckX - facing * 4.8 * s, armY);
+            ctx.quadraticCurveTo(x - facing * 8.8 * s, y - 21.5 * s, x - facing * 8.2 * s, y - 12.0 * s);
+            ctx.moveTo(neckX + facing * 4.7 * s, armY - 1.2 * s);
+            if (reaching) {
+              ctx.bezierCurveTo(
+                x + facing * (20 + 12 * reach) * s,
+                armY - (2 + 7 * reach) * s,
+                x + facing * (38 + 25 * reach) * s,
+                armY - (3 + 10 * reach) * s,
+                handX,
+                handY
+              );
+            } else {
+              ctx.quadraticCurveTo(x + facing * 10.0 * s, y - 22.2 * s, x + facing * 7.6 * s, y - 12.6 * s);
+            }
+            ctx.moveTo(x - facing * 2.4 * s, hemY - 0.8 * s);
+            ctx.quadraticCurveTo(x - facing * (3.8 + 7 * lean) * s, y + 1.5 * s, x - facing * (6.2 + 2 * lean) * s, footY);
+            ctx.moveTo(x + facing * 3.4 * s, hemY - 0.8 * s);
+            ctx.quadraticCurveTo(x + facing * (6.4 + 12 * lean) * s, y + 1.2 * s, x + facing * (8.8 + 9 * lean) * s, footY);
+            ctx.stroke();
+            if (reaching) {
+              ctx.fillStyle = "#fffbe8";
+              ctx.beginPath();
+              ctx.arc(handX, handY, 2.1 * s, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+
+          ctx.save();
+          var headFill;
+          if (isLight) {
+            headFill = ctx.createRadialGradient(headX - facing * 6.0 * s, headY - 6.5 * s, 1.8 * s, headX, headY, headR * 1.08);
+            headFill.addColorStop(0, "#fffef1");
+            headFill.addColorStop(0.48, "#ffe9b9");
+            headFill.addColorStop(0.84, "#efc47d");
+            headFill.addColorStop(1, "#d99b57");
+            ctx.shadowColor = "rgba(255, 235, 198, 0.84)";
+            ctx.shadowBlur = 8.0 * s;
+          } else {
+            headFill = ctx.createRadialGradient(headX - facing * 5.4 * s, headY - 6.0 * s, 2.0 * s, headX, headY, headR * 1.1);
+            headFill.addColorStop(0, "#1c1c1c");
+            headFill.addColorStop(0.55, "#080808");
+            headFill.addColorStop(1, "#010101");
+          }
+          ctx.fillStyle = headFill;
+          ctx.beginPath();
+          ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+          ctx.fill();
+          if (isLight) {
+            ctx.shadowBlur = 0;
+            ctx.globalCompositeOperation = "lighter";
+            ctx.strokeStyle = "rgba(255, 251, 232, 0.92)";
+            ctx.lineWidth = 0.95 * s;
+            ctx.beginPath();
+            ctx.arc(headX, headY, headR + 0.35 * s, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 1.2 * s;
+            ctx.beginPath();
+            ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          ctx.save();
+          var eyeFrontX = headX + facing * 5.2 * s;
+          if (isLight) {
+            ctx.fillStyle = "rgba(48, 30, 18, 0.46)";
+            ctx.beginPath();
+            ctx.ellipse(eyeFrontX, headY - 1.0 * s, 1.75 * s, 2.55 * s, 0, 0, Math.PI * 2);
+            if (!reaching) ctx.ellipse(headX - facing * 5.2 * s, headY - 1.0 * s, 1.75 * s, 2.55 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.shadowColor = "rgba(255, 255, 236, 1)";
+            ctx.shadowBlur = 7.2 * s;
+            ctx.fillStyle = "#fffff4";
+            ctx.beginPath();
+            ctx.ellipse(eyeFrontX, headY - 1.0 * s, 1.18 * s, 1.9 * s, 0, 0, Math.PI * 2);
+            if (!reaching) ctx.ellipse(headX - facing * 5.2 * s, headY - 1.0 * s, 1.18 * s, 1.9 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.globalCompositeOperation = "lighter";
+            ctx.shadowColor = "rgba(216, 242, 255, 0.9)";
+            ctx.shadowBlur = 3.0 * s;
+            ctx.fillStyle = "rgba(216, 242, 255, 0.92)";
+            ctx.beginPath();
+            ctx.ellipse(eyeFrontX, headY - 1.0 * s, 1.95 * s, 3.0 * s, 0, 0, Math.PI * 2);
+            ctx.ellipse(headX - facing * 2.6 * s, headY - 1.0 * s, 1.45 * s, 2.55 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          if (isLight) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.strokeStyle = "rgba(255, 238, 202, 0.74)";
+            ctx.lineWidth = 1.25 * s;
+            ctx.beginPath();
+            ctx.moveTo(x - facing * 8.0 * s, footY);
+            ctx.lineTo(x - facing * 3.6 * s, footY);
+            ctx.moveTo(x + facing * (6.0 + 8.0 * lean) * s, footY);
+            ctx.lineTo(x + facing * (11.5 + 12.0 * lean) * s, footY);
+            ctx.stroke();
+            ctx.restore();
+          }
+          ctx.restore();
+        }
+
+        function drawFigure(opts) {
+          if (opts.pose === "profile" || opts.pose === "profileReach") {
+            drawProfileFigure(opts);
+            return;
+          }
+          var x = opts.x;
+          var y = opts.y;
+          var s = opts.scale || 1;
+          var alpha = opts.alpha === undefined ? 1 : opts.alpha;
+          var reach = opts.reach || 0;
+          var facing = opts.facing || 1;
+          var isLight = !!opts.light;
+          var headX = x;
+          var headY = y - 61 * s;
+          var headR = 18.7 * s;
+          var shoulderY = y - 43.0 * s;
+          var chestY = y - 32.5 * s;
+          var hemY = y - 8.4 * s;
+          var footY = y + 9.4 * s;
+          var armY = y - 31.5 * s;
+          var limbStroke = isLight ? "#fff1cf" : "#020202";
+          var limbWidth = isLight ? 1.7 * s : 2.55 * s;
+
+          function bodyPath(widthBoost) {
+            var boost = widthBoost || 0;
+            ctx.beginPath();
+            ctx.moveTo(x - (4.7 + boost * 0.35) * s, shoulderY);
+            ctx.bezierCurveTo(x - (9.7 + boost) * s, y - 34.0 * s, x - (10.8 + boost) * s, y - 19.0 * s, x - (8.3 + boost * 0.42) * s, hemY);
+            ctx.lineTo(x + (8.3 + boost * 0.42) * s, hemY);
+            ctx.bezierCurveTo(x + (10.8 + boost) * s, y - 19.0 * s, x + (9.7 + boost) * s, y - 34.0 * s, x + (4.7 + boost * 0.35) * s, shoulderY);
+            ctx.bezierCurveTo(x + 2.6 * s, y - 44.8 * s, x - 2.6 * s, y - 44.8 * s, x - (4.7 + boost * 0.35) * s, shoulderY);
+            ctx.closePath();
+          }
+
+          function limbPath() {
+            var armReach = 19 + 36 * reach;
+            ctx.beginPath();
+            ctx.moveTo(x - 5.0 * s, armY);
+            ctx.quadraticCurveTo(x - 9.2 * s, y - 22.2 * s, x - 8.5 * s, y - 13.5 * s);
+            if (reach > 0.04) {
+              ctx.moveTo(x + 5.0 * s, armY);
+              ctx.quadraticCurveTo(
+                x + facing * (12 + armReach * 0.34) * s,
+                armY - (2.2 + 4.2 * reach) * s,
+                x + facing * armReach * s,
+                armY - (3.0 + 7.8 * reach) * s
+              );
+            } else {
+              ctx.moveTo(x + 5.0 * s, armY);
+              ctx.quadraticCurveTo(x + 9.2 * s, y - 22.2 * s, x + 8.5 * s, y - 13.5 * s);
+            }
+            ctx.moveTo(x - 3.1 * s, hemY - 0.5 * s);
+            ctx.quadraticCurveTo(x - 4.4 * s, y + 1.5 * s, x - 6.1 * s, footY);
+            ctx.moveTo(x + 3.1 * s, hemY - 0.5 * s);
+            ctx.quadraticCurveTo(x + 4.4 * s, y + 1.5 * s, x + 6.1 * s, footY);
+          }
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          if (opts.ground !== false) {
+            ctx.save();
+            ctx.globalAlpha *= isLight ? 0.34 : 0.42;
+            ctx.fillStyle = "#000";
+            ctx.filter = "blur(" + (isLight ? 1.3 : 2.0) + "px)";
+            ctx.beginPath();
+            ctx.ellipse(x + (isLight ? 4 : 18) * s, y + 7.0 * s, (isLight ? 17 : 30) * s, (isLight ? 4.2 : 8.2) * s, -0.03, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          if (isLight) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            var glowSize = 105 * s * (opts.glow || 1);
+            var outer = ctx.createRadialGradient(headX, headY + 10 * s, 0, headX, headY + 10 * s, glowSize);
+            outer.addColorStop(0, "rgba(255, 246, 220, 0.94)");
+            outer.addColorStop(0.20, "rgba(255, 225, 177, 0.34)");
+            outer.addColorStop(0.58, "rgba(246, 197, 121, 0.075)");
+            outer.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = outer;
+            ctx.beginPath();
+            ctx.arc(headX, headY + 10 * s, glowSize, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.shadowColor = "rgba(255, 231, 185, 0.70)";
+            ctx.shadowBlur = 8 * s;
+            ctx.fillStyle = "rgba(255, 232, 188, 0.20)";
+            bodyPath(2.5);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(headX, headY, headR + 1.8 * s, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          ctx.save();
+          ctx.strokeStyle = limbStroke;
+          ctx.lineWidth = limbWidth;
+          if (isLight) {
+            ctx.shadowColor = "rgba(255, 238, 202, 0.72)";
+            ctx.shadowBlur = 3.8 * s;
+          }
+          limbPath();
+          ctx.stroke();
+          if (reach > 0.04 && isLight) {
+            ctx.fillStyle = "#fff4d8";
+            ctx.beginPath();
+            ctx.arc(x + facing * (19 + 36 * reach) * s, armY - (3.0 + 7.8 * reach) * s, 1.8 * s, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          ctx.save();
+          if (isLight) {
+            var bodyFill = ctx.createLinearGradient(x, shoulderY, x, hemY);
+            bodyFill.addColorStop(0, "#fffdf0");
+            bodyFill.addColorStop(0.56, "#fff0cc");
+            bodyFill.addColorStop(1, "#f0c67f");
+            ctx.fillStyle = bodyFill;
+            ctx.strokeStyle = "#fff8df";
+            ctx.lineWidth = 1.25 * s;
+            ctx.shadowColor = "rgba(255, 230, 188, 0.72)";
+            ctx.shadowBlur = 5.2 * s;
+          } else {
+            var shadowFill = ctx.createLinearGradient(x, shoulderY, x, hemY);
+            shadowFill.addColorStop(0, "#111111");
+            shadowFill.addColorStop(0.52, "#050505");
+            shadowFill.addColorStop(1, "#010101");
+            ctx.fillStyle = shadowFill;
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 1.2 * s;
+          }
+          bodyPath(0);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+
+          if (isLight) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.strokeStyle = "rgba(255, 252, 232, 0.94)";
+            ctx.lineWidth = 1.2 * s;
+            ctx.shadowColor = "rgba(255, 239, 204, 0.88)";
+            ctx.shadowBlur = 3.0 * s;
+            ctx.beginPath();
+            ctx.moveTo(x - 5.8 * s, armY);
+            ctx.quadraticCurveTo(x - 10.0 * s, y - 22.0 * s, x - 8.8 * s, y - 12.0 * s);
+            ctx.moveTo(x + 5.8 * s, armY);
+            ctx.quadraticCurveTo(x + 10.0 * s, y - 22.0 * s, x + 8.8 * s, y - 12.0 * s);
+            ctx.moveTo(x - 3.1 * s, hemY - 0.8 * s);
+            ctx.quadraticCurveTo(x - 4.7 * s, y + 1.8 * s, x - 6.4 * s, footY);
+            ctx.moveTo(x + 3.1 * s, hemY - 0.8 * s);
+            ctx.quadraticCurveTo(x + 4.7 * s, y + 1.8 * s, x + 6.4 * s, footY);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.save();
+          var headFill;
+          if (isLight) {
+            headFill = ctx.createRadialGradient(headX - 6.0 * s, headY - 6.5 * s, 1.8 * s, headX, headY, headR * 1.08);
+            headFill.addColorStop(0, "#fffef1");
+            headFill.addColorStop(0.48, "#ffe9b9");
+            headFill.addColorStop(0.84, "#efc47d");
+            headFill.addColorStop(1, "#d99b57");
+            ctx.shadowColor = "rgba(255, 235, 198, 0.84)";
+            ctx.shadowBlur = 8.0 * s;
+          } else {
+            headFill = ctx.createRadialGradient(headX - 5.4 * s, headY - 6.0 * s, 2.0 * s, headX, headY, headR * 1.1);
+            headFill.addColorStop(0, "#1c1c1c");
+            headFill.addColorStop(0.55, "#080808");
+            headFill.addColorStop(1, "#010101");
+          }
+          ctx.fillStyle = headFill;
+          ctx.beginPath();
+          ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (isLight) {
+            ctx.shadowBlur = 0;
+            ctx.globalCompositeOperation = "lighter";
+            ctx.strokeStyle = "rgba(255, 251, 232, 0.92)";
+            ctx.lineWidth = 0.95 * s;
+            ctx.beginPath();
+            ctx.arc(headX, headY, headR + 0.35 * s, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 1.2 * s;
+            ctx.beginPath();
+            ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          ctx.save();
+          if (isLight) {
+            ctx.fillStyle = "rgba(48, 30, 18, 0.46)";
+            ctx.beginPath();
+            ctx.ellipse(headX - 5.6 * s, headY - 1.1 * s, 1.75 * s, 2.55 * s, 0, 0, Math.PI * 2);
+            ctx.ellipse(headX + 5.6 * s, headY - 1.1 * s, 1.75 * s, 2.55 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.shadowColor = "rgba(255, 255, 236, 1)";
+            ctx.shadowBlur = 7.4 * s;
+            ctx.fillStyle = "#fffff4";
+            ctx.beginPath();
+            ctx.ellipse(headX - 5.6 * s, headY - 1.1 * s, 1.18 * s, 1.9 * s, 0, 0, Math.PI * 2);
+            ctx.ellipse(headX + 5.6 * s, headY - 1.1 * s, 1.18 * s, 1.9 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.globalCompositeOperation = "lighter";
+            ctx.shadowColor = "rgba(216, 242, 255, 0.9)";
+            ctx.shadowBlur = 3.0 * s;
+            ctx.fillStyle = "rgba(216, 242, 255, 0.92)";
+            ctx.beginPath();
+            ctx.ellipse(headX - 5.6 * s, headY - 1.1 * s, 1.75 * s, 2.75 * s, 0, 0, Math.PI * 2);
+            ctx.ellipse(headX + 5.6 * s, headY - 1.1 * s, 1.75 * s, 2.75 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          if (isLight) {
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            ctx.strokeStyle = "rgba(255, 238, 202, 0.72)";
+            ctx.lineWidth = 1.2 * s;
+            ctx.beginPath();
+            ctx.moveTo(x - 7.3 * s, footY);
+            ctx.lineTo(x - 3.8 * s, footY);
+            ctx.moveTo(x + 3.8 * s, footY);
+            ctx.lineTo(x + 7.3 * s, footY);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+
+        function drawInitialLightPoint(time) {
+          if (time > 2.88) return;
+          var p = phase(0, 3, time);
+          var fade = 1 - smooth(phase(2.35, 2.88, time));
+          var pulse = 0.78 + Math.sin(time * 8) * 0.15;
+          var r = lerp(4, 16, smooth(p)) * pulse;
+          var x = CONFIG.logicalWidth * 0.5;
+          var y = CONFIG.logicalHeight * 0.48;
+          ctx.save();
+          ctx.globalAlpha = fade;
+          ctx.globalCompositeOperation = "lighter";
+          var g = ctx.createRadialGradient(x, y, 0, x, y, 118 * (0.35 + p));
+          g.addColorStop(0, "rgba(255, 247, 217, 1)");
+          g.addColorStop(0.08, "rgba(255, 226, 173, 0.78)");
+          g.addColorStop(0.4, "rgba(190, 156, 112, 0.18)");
+          g.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(x, y, 118 * (0.35 + p), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#fff7dd";
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255, 232, 190, " + (0.16 + p * 0.26) + ")";
+          ctx.lineCap = "round";
+          for (var i = 0; i < 8; i += 1) {
+            var offset = (i - 3.5) * 19;
+            var drift = Math.sin(time * 2.2 + i) * 4;
+            var len = 16 + p * 62 + (i % 3) * 11;
+            ctx.globalAlpha = fade * (0.16 + p * 0.26) * (1 - Math.abs(i - 3.5) / 5.4);
+            ctx.lineWidth = i % 2 ? 1.2 : 0.75;
+            ctx.beginPath();
+            ctx.moveTo(x + offset + drift, y - len - 12);
+            ctx.quadraticCurveTo(x + offset * 0.34, y - len * 0.2, x + offset * 0.12, y - r - 6);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x - offset - drift, y + len + 12);
+            ctx.quadraticCurveTo(x - offset * 0.32, y + len * 0.18, x - offset * 0.1, y + r + 6);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        function drawOpeningShadow(time) {
+          var x = lightFigureX(time);
+          var y = figureY(time) + 2;
+          var reveal = smooth(phase(4.0, 6.0, time));
+          if (reveal <= 0.01) return;
+
+          var cast = smooth(phase(4.9, 7.65, time));
+          var peel = smooth(phase(7.35, 10.05, time));
+          var rise = smooth(phase(10.0, 11.2, time));
+          var snap = smooth(phase(11.8, 12.4, time));
+          var shatter = phase(13.2, 13.8, time);
+          var scatter = phase(13.35, 15.2, time);
+          var settle = phase(15.35, 16.4, time);
+
+          if (time < 10.2) {
+            drawCastShadow(x, y, cast, peel, reveal, time);
+          } else if (time < 13.2) {
+            var sx = lerp(532, 552, snap);
+            var lightReach = smooth(phase(11.85, 12.35, time)) * (1 - smooth(phase(13.75, 15.0, time)));
+            var handX = x + (18 + 43 * lightReach);
+            var handY = y - 31.5 - (2 + 9 * lightReach);
+            drawGroundShadow(sx, y, 72, 13, 0.58 * reveal);
+            drawTether(x + 5, y + 2, sx - 11, y + 1, 1 - snap, time);
+            drawReachLine(
+              handX,
+              handY,
+              sx - 14,
+              y - 46,
+              smooth(phase(11.95, 12.22, time)) * (1 - smooth(phase(12.12, 12.34, time))) * (1 - smooth(phase(13.25, 13.8, time))),
+              time
+            );
+            drawSeparationAura(x, y, sx, time, rise, snap);
+            drawFigure({
+              x: sx,
+              y: y,
+              scale: lerp(1.24, 1.38, rise) * (1 + Math.sin(time * 18) * 0.01),
+              alpha: reveal,
+              light: false,
+              reach: 0,
+              pose: "profile",
+              facing: -1,
+            });
+          } else if (time < 15.35) {
+            drawShatter(time, shatter, scatter);
+          } else {
+            drawSettledGreed(settle);
+          }
+        }
+
+        function drawReachLine(x1, y1, x2, y2, alpha, time) {
+          if (alpha <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.lineCap = "round";
+          ctx.strokeStyle = "rgba(13, 11, 10, 0.72)";
+          ctx.lineWidth = 1.65;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.bezierCurveTo(lerp(x1, x2, 0.36), y1 + Math.sin(time * 5) * 2, lerp(x1, x2, 0.7), y2 + 3, x2, y2);
+          ctx.stroke();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.globalAlpha = alpha * 0.28;
+          ctx.strokeStyle = "rgba(255, 228, 180, 0.48)";
+          ctx.lineWidth = 0.65;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.bezierCurveTo(lerp(x1, x2, 0.24), y1 + Math.sin(time * 5) * 1.2, lerp(x1, x2, 0.38), y1 + 1, lerp(x1, x2, 0.48), lerp(y1, y2, 0.48));
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        function drawSeparationAura(lightX, baseY, shadowX, time, rise, snap) {
+          var a = clamp(rise + snap * 0.65, 0, 1);
+          if (a <= 0.02) return;
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          ctx.globalCompositeOperation = "lighter";
+          filamentSeed.forEach(function (p, i) {
+            if (i % 3 === 0) return;
+            var t = i / filamentSeed.length;
+            var x0 = lightX + 16 + Math.sin(i * 1.9) * 18;
+            var y0 = baseY - 8 - t * 42;
+            var x1 = shadowX - 22 + Math.sin(time * 2.1 + i) * (10 + t * 10);
+            var y1 = baseY - 18 - t * 82;
+            ctx.globalAlpha = a * (0.045 + p.a * 0.28) * (1 - snap * 0.42);
+            ctx.strokeStyle = "rgba(255, 229, 183, 0.62)";
+            ctx.lineWidth = 0.55 + (i % 4) * 0.2;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.bezierCurveTo(lerp(x0, x1, 0.38), y0 - 28, lerp(x0, x1, 0.62), y1 + 24, x1, y1);
+            ctx.stroke();
+          });
+
+          ctx.globalCompositeOperation = "source-over";
+          ctx.globalAlpha = a * 0.22;
+          ctx.strokeStyle = "#020202";
+          ctx.lineWidth = 9 - snap * 3;
+          ctx.beginPath();
+          ctx.moveTo(lightX + 24, baseY + 1);
+          ctx.bezierCurveTo(lightX + 124, baseY - 10, shadowX - 82, baseY - 40 - rise * 16, shadowX - 12, baseY - 78);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        function drawGroundShadow(x, y, len, h, alpha) {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = "#000";
+          ctx.filter = "blur(2px)";
+          ctx.beginPath();
+          ctx.ellipse(x + len * 0.24, y + 7, len, h, -0.04, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        function drawPeelingSilhouette(x, baseY, tipX, lift, alpha) {
+          if (lift <= 0.08) return;
+          var k = smooth(lift);
+          var rootX = x + 42;
+          var rootY = baseY + 1;
+          var bodyX = tipX - 46 + Math.sin(k * Math.PI) * 9;
+          var bodyY = baseY - 18 - 54 * k;
+          var headX = tipX - 28 + Math.sin(k * Math.PI) * 8;
+          var headY = baseY - 38 - 62 * k;
+          var headR = lerp(4.0, 15.0, k);
+
+          ctx.save();
+          ctx.globalAlpha = alpha * (0.38 + 0.52 * k);
+          ctx.fillStyle = "#020202";
+          ctx.strokeStyle = "#020202";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          ctx.save();
+          ctx.globalAlpha *= 0.58;
+          ctx.filter = "blur(1.7px)";
+          ctx.beginPath();
+          ctx.ellipse(rootX + 62 * k, rootY + 3, 84, 7 + 4 * k, -0.04, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.beginPath();
+          ctx.moveTo(rootX - 12, rootY + 1);
+          ctx.bezierCurveTo(rootX + 42, rootY + 4, bodyX - 54, baseY - 7 - 9 * k, bodyX - 16, bodyY + 24);
+          ctx.bezierCurveTo(bodyX + 1, bodyY + 35, bodyX + 18, bodyY + 14, bodyX + 7, bodyY - 3);
+          ctx.bezierCurveTo(bodyX - 11, bodyY - 14, rootX + 54, rootY - 7, rootX - 10, rootY + 7);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.lineWidth = 5.3;
+          ctx.beginPath();
+          ctx.moveTo(rootX + 10, rootY - 1);
+          ctx.bezierCurveTo(rootX + 66, rootY - 3, bodyX - 40, baseY - 14 * k, bodyX - 5, bodyY + 7);
+          ctx.bezierCurveTo(bodyX + 9, bodyY - 6, bodyX + 3, bodyY - 25 * k, headX - 5, headY + 9);
+          ctx.stroke();
+
+          ctx.lineWidth = 3.3;
+          ctx.beginPath();
+          ctx.moveTo(bodyX - 2, bodyY + 4);
+          ctx.bezierCurveTo(headX + 22 * k, headY + 10, headX + 22 * k, headY - 18 * k, headX + 2, headY - 16 * k);
+          ctx.bezierCurveTo(headX - 15 * k, headY - 14 * k, headX - 14 * k, headY + 4, headX - 1, headY + 6);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.globalAlpha *= 0.35;
+          ctx.lineWidth = 1.7;
+          for (var i = 0; i < 5; i += 1) {
+            var px = lerp(rootX + 24, bodyX, i / 5);
+            var py = lerp(rootY, bodyY, i / 5) + Math.sin(i) * 3;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.quadraticCurveTo(px + 8 + i * 2, py - 3 - i, px + 16 + i * 2, py - 2 + i);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        function drawCastShadow(x, y, cast, peel, alpha, time) {
+          var length = lerp(42, 320, easeOut(cast));
+          var lift = peel;
+          var tipX = x + length;
+          var baseY = y + 4;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = "#030303";
+          ctx.filter = "blur(" + (1.5 + lift * 0.8) + "px)";
+          ctx.beginPath();
+          ctx.moveTo(x - 12, baseY - 4);
+          ctx.bezierCurveTo(x + 74, baseY - 6, tipX - 112, baseY - 7 - lift * 7, tipX - 38, baseY - 9 - lift * 36);
+          ctx.bezierCurveTo(tipX - 5, baseY - 24 - lift * 48, tipX + 20, baseY - 17 - lift * 58, tipX + 8, baseY + 1 - lift * 77);
+          ctx.bezierCurveTo(tipX - 22, baseY + 12 - lift * 34, x + 88, baseY + 11, x - 10, baseY + 8);
+          ctx.closePath();
+          ctx.fill();
+          if (cast > 0.42 && lift < 0.52) {
+            ctx.globalAlpha = alpha * (0.28 + 0.28 * cast) * (1 - lift * 0.8);
+            ctx.beginPath();
+            ctx.ellipse(tipX - 10, baseY + 1 - lift * 42, 18 + 16 * cast, 5.5 + 6 * cast, -0.05, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.filter = "none";
+
+          if (lift > 0.22) {
+            ctx.globalAlpha = alpha * lift;
+            ctx.strokeStyle = "#020202";
+            ctx.lineWidth = 5.6;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(x + 20, baseY + 1);
+            ctx.bezierCurveTo(x + 108, baseY + 1, tipX - 80, baseY - 10, tipX - 38, baseY - 48 * lift);
+            ctx.bezierCurveTo(tipX - 14, baseY - 72 * lift, tipX + 11, baseY - 72 * lift, tipX + 5, baseY - 52 * lift);
+            ctx.stroke();
+          }
+          drawPeelContact(x, baseY, tipX, lift, alpha, time);
+          ctx.restore();
+          drawPeelingSilhouette(x, baseY, tipX, lift, alpha);
+        }
+
+        function drawPeelContact(x, baseY, tipX, lift, alpha, time) {
+          if (lift <= 0.06) return;
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.lineCap = "round";
+          for (var i = 0; i < 9; i += 1) {
+            var t = i / 8;
+            var sx = lerp(x + 18, tipX - 34, t);
+            var sy = baseY + Math.sin(i * 1.7) * 3;
+            var len = (16 + i * 4) * smooth(lift);
+            ctx.globalAlpha = alpha * lift * (0.10 + (1 - t) * 0.12);
+            ctx.strokeStyle = "rgba(255, 224, 177, 0.54)";
+            ctx.lineWidth = 0.7 + (i % 3) * 0.35;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.quadraticCurveTo(sx + 8 + Math.sin(time + i) * 4, sy - len * 0.5, sx + 18 + i * 2, sy - len);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        function drawTether(x1, y1, x2, y2, alpha, time) {
+          if (alpha <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = "#030303";
+          ctx.lineWidth = lerp(2.6, 0.6, 1 - alpha);
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          var sag = 18 + Math.sin(time * 2.5) * 2;
+          ctx.moveTo(x1, y1);
+          ctx.bezierCurveTo(lerp(x1, x2, 0.3), y1 + sag, lerp(x1, x2, 0.72), y2 + sag * 0.4, x2, y2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        function drawInkTrail(x0, y0, x1, y1, local, weight, index) {
+          var a = clamp(local, 0, 1);
+          if (a <= 0.01) return;
+          var pull = easeOut(a);
+          var midX = lerp(x0, x1, 0.46) + Math.sin(index * 1.7) * 24 * (1 - a);
+          var midY = lerp(y0, y1, 0.46) + 22 * Math.sin(a * Math.PI) - 10 * index;
+
+          ctx.save();
+          ctx.globalAlpha = (0.88 - a * 0.24) * weight;
+          ctx.strokeStyle = "#020202";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.filter = "blur(0.8px)";
+          ctx.lineWidth = (16 - a * 5.8) * weight;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo(midX, midY, lerp(x0, x1, pull), lerp(y0, y1, pull));
+          ctx.stroke();
+
+          ctx.filter = "none";
+          ctx.globalAlpha *= 0.72;
+          ctx.lineWidth = (5.6 - a * 1.8) * weight;
+          ctx.beginPath();
+          ctx.moveTo(x0 + 4 * Math.sin(index), y0 + 2);
+          ctx.bezierCurveTo(midX - 16, midY + 9, midX + 10, midY - 8, lerp(x0, x1, pull), lerp(y0, y1, pull));
+          ctx.stroke();
+
+          ctx.fillStyle = "#020202";
+          for (var n = 0; n < 12; n += 1) {
+            var t = (n + 1) / 13;
+            var px = lerp(x0, x1, t * pull) + Math.sin(n * 2.1 + index) * (6 + 18 * a);
+            var py = lerp(y0, y1, t * pull) + Math.cos(n * 1.8 + index) * (4 + 11 * a);
+            ctx.globalAlpha = (0.30 + 0.22 * (1 - t)) * (1 - a * 0.24) * weight;
+            ctx.beginPath();
+            ctx.ellipse(px, py, (1.8 + (n % 3) * 1.35) * weight, (1.05 + (n % 4) * 0.9) * weight, index + n, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        function drawInkBurst(cx, cy, power) {
+          var pwr = clamp(power, 0, 1);
+          if (pwr <= 0.01) return;
+          ctx.save();
+          ctx.fillStyle = "#020202";
+          ctx.strokeStyle = "#020202";
+          ctx.lineCap = "round";
+          for (var i = 0; i < 28; i += 1) {
+            var a = (i / 28) * Math.PI * 2 + 0.28;
+            var len = (18 + (i % 7) * 11) * pwr;
+            var sx = cx + Math.cos(a) * 9;
+            var sy = cy + Math.sin(a) * 8;
+            ctx.globalAlpha = 0.12 + 0.45 * (1 - pwr * 0.35);
+            ctx.lineWidth = 1.6 + (i % 5) * 0.85;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx + Math.cos(a) * len, sy + Math.sin(a) * len * 0.72);
+            ctx.stroke();
+            ctx.globalAlpha = 0.22 + 0.30 * pwr;
+            ctx.beginPath();
+            ctx.arc(sx + Math.cos(a) * len, sy + Math.sin(a) * len * 0.72, 1.15 + (i % 4) * 0.85, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        function drawTearingCore(cx, cy, amount, fade) {
+          var a = clamp(amount, 0, 1);
+          var f = fade === undefined ? 1 : clamp(fade, 0, 1);
+          if (a <= 0.01 || f <= 0.01) return;
+          ctx.save();
+          ctx.fillStyle = "#020202";
+          ctx.strokeStyle = "#020202";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.globalAlpha = (0.50 + a * 0.34) * f;
+          ctx.filter = "blur(1.05px)";
+          ctx.beginPath();
+          ctx.ellipse(cx - 6, cy + 17, (34 + a * 15) * (0.84 + f * 0.16), (38 - a * 7) * (0.82 + f * 0.18), -0.16, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.filter = "none";
+          ctx.globalAlpha = (0.62 + a * 0.18) * f;
+          for (var i = 0; i < 8; i += 1) {
+            var side = i % 2 ? 1 : -1;
+            var spread = 22 + i * 8;
+            ctx.lineWidth = 7.0 - i * 0.52;
+            ctx.beginPath();
+            ctx.moveTo(cx + side * 5, cy + 5 + i * 2);
+            ctx.bezierCurveTo(
+              cx + side * (18 + spread * a),
+              cy - 9 + i * 3,
+              cx + side * (34 + spread * a),
+              cy + 10 - i * 4,
+              cx + side * (42 + spread * a),
+              cy - 20 + i * 7
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        function drawShatter(time, panic, scatter) {
+          var centerX = 540;
+          var centerY = figureY(time);
+          var coreY = centerY - 50;
+          var flash = Math.sin(clamp(panic, 0, 1) * Math.PI);
+          var driver = Math.max(scatter, smooth(panic) * 0.92);
+
+          if (panic < 0.22) {
+            drawFigure({
+              x: centerX + Math.sin(time * 90) * 2.2 * panic,
+              y: centerY + Math.cos(time * 76) * 1.6 * panic,
+              scale: 1.16 - 0.16 * panic,
+              alpha: 1 - 0.32 * panic,
+              light: false,
+              facing: -1,
+            });
+          } else {
+            drawTearingCore(centerX, coreY, smooth(phase(13.28, 13.82, time)), 1 - smooth(phase(13.92, 14.68, time)));
+          }
+
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          var shock = ctx.createRadialGradient(centerX, coreY, 5, centerX, coreY, 110);
+          shock.addColorStop(0, "rgba(255, 240, 203," + (0.34 * flash) + ")");
+          shock.addColorStop(0.22, "rgba(255, 215, 155," + (0.14 * flash) + ")");
+          shock.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = shock;
+          ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+          ctx.restore();
+
+          drawInkBurst(centerX, coreY, Math.max(panic, scatter * 0.82) * (1 - smooth(phase(14.12, 15.05, time))));
+
+          shards.forEach(function (shard, i) {
+            var local = clamp((driver - shard.delay) / 0.86, 0, 1);
+            if (local <= 0.01) return;
+            var travel = easeOut(local);
+            var arc = Math.sin(local * Math.PI) * (30 + i * 10);
+            var x = lerp(shard.x0, shard.x1, travel);
+            var y = lerp(shard.y0, shard.y1, travel) - arc;
+            drawInkTrail(centerX, coreY + 4, x, y - 48 * shard.s, local, shard.smear, i);
+          });
+
+          ctx.save();
+          ctx.fillStyle = "#020202";
+          dustSeed.forEach(function (p, i) {
+            var local = clamp((scatter - (i % 10) * 0.019) / 0.78, 0, 1);
+            if (local <= 0 && panic < 0.22) return;
+            var angle = (i * 2.399) % (Math.PI * 2);
+            var dist = (22 + (i % 30) * 7.0) * easeOut(Math.max(scatter, panic * 0.62));
+            var x = centerX + Math.cos(angle) * dist + Math.sin(i) * 6;
+            var y = coreY + Math.sin(angle) * dist * 0.66 + local * 18;
+            ctx.globalAlpha = (0.62 - local * 0.42) * Math.max(panic, scatter);
+            ctx.beginPath();
+            ctx.arc(x, y, 1.1 + (i % 5) * 0.72, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          ctx.restore();
+
+          shards.forEach(function (shard, i) {
+            var local = clamp((driver - shard.delay) / 0.86, 0, 1);
+            if (local <= 0.01) return;
+            var travel = easeOut(local);
+            var arc = Math.sin(local * Math.PI) * (30 + i * 10);
+            var x = lerp(shard.x0, shard.x1, travel);
+            var y = lerp(shard.y0, shard.y1, travel) - arc;
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(shard.r * (0.25 + local * 0.9));
+            ctx.scale(shard.s, shard.s);
+            drawFigure({
+              x: 0,
+              y: 0,
+              scale: 1,
+              alpha: 1.0 - local * 0.06,
+              light: false,
+              facing: i % 2 ? -1 : 1,
+              ground: false,
+            });
+            ctx.restore();
+          });
+        }
+
+        function drawSettledGreed(settle) {
+          var x = lerp(590, 546, smooth(settle));
+          var y = CONFIG.groundY - 16;
+          var land = smooth(settle);
+          var squash = Math.sin(settle * Math.PI);
+          ctx.save();
+          ctx.globalAlpha = 0.70 + land * 0.30;
+          ctx.fillStyle = "#020202";
+          ctx.filter = "blur(1px)";
+          ctx.beginPath();
+          ctx.ellipse(x - 2, y + 28, 58 + squash * 10, 18 + squash * 7, -0.04, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.filter = "none";
+          drawSettledGreedTendrils(x, y, land, squash);
+
+          var body = ctx.createRadialGradient(x - 10, y + 12, 4, x, y + 13, 47);
+          body.addColorStop(0, "#151515");
+          body.addColorStop(0.45, "#070707");
+          body.addColorStop(1, "#010101");
+          ctx.fillStyle = body;
+          ctx.beginPath();
+          ctx.moveTo(x - 36, y + 35);
+          ctx.bezierCurveTo(x - 46, y + 11, x - 22, y - 5, x - 5, y - 8 - squash * 2);
+          ctx.bezierCurveTo(x + 24, y - 13, x + 39, y + 10, x + 34, y + 32);
+          ctx.bezierCurveTo(x + 16, y + 42, x - 15, y + 43, x - 36, y + 35);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = "#010101";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.globalAlpha *= 0.82;
+          ctx.lineWidth = 5.4;
+          for (var t = 0; t < 5; t += 1) {
+            var side = t % 2 ? 1 : -1;
+            ctx.beginPath();
+            ctx.moveTo(x + side * (8 + t), y + 20 - t * 3);
+            ctx.bezierCurveTo(
+              x + side * (20 + t * 5),
+              y + 14 - t * 7,
+              x + side * (30 + t * 7),
+              y + 28 - t * 4,
+              x + side * (33 + t * 6),
+              y + 9 + t * 2
+            );
+            ctx.stroke();
+          }
+          ctx.globalAlpha /= 0.82;
+
+          var headR = 21 + squash * 3.0;
+          var headY = y - 11 - squash * 2;
+          var head = ctx.createRadialGradient(x - 7, headY - 7, 2, x, headY, headR * 1.12);
+          head.addColorStop(0, "#202020");
+          head.addColorStop(0.58, "#080808");
+          head.addColorStop(1, "#010101");
+          ctx.fillStyle = head;
+          ctx.beginPath();
+          ctx.arc(x, headY, headR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.fillStyle = "rgba(215, 240, 255, 0.78)";
+          ctx.beginPath();
+          ctx.ellipse(x - 7, headY - 1, 2.1, 3.0, 0, 0, Math.PI * 2);
+          ctx.ellipse(x + 7, headY - 1, 2.1, 3.0, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          drawSettledGreedHalo(x, headY, land);
+
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(x - 4, y + 19);
+          ctx.quadraticCurveTo(x - 25, y + 23, x - 38, y + 32);
+          ctx.moveTo(x + 6, y + 20);
+          ctx.quadraticCurveTo(x + 27, y + 24, x + 42, y + 31);
+          ctx.stroke();
+          ctx.restore();
+          drawDistantSettledShards(settle);
+        }
+
+        function drawSettledGreedTendrils(x, y, land, squash) {
+          ctx.save();
+          ctx.globalAlpha *= 0.62 + land * 0.28;
+          ctx.strokeStyle = "#010101";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          for (var i = 0; i < 14; i += 1) {
+            var side = i % 2 ? 1 : -1;
+            var spread = 28 + (i % 7) * 9;
+            var rootY = y + 6 + Math.sin(i * 1.3) * 12;
+            var curl = Math.sin(land * Math.PI + i) * (9 + squash * 5);
+            ctx.lineWidth = 2.4 + (i % 4) * 0.8;
+            ctx.beginPath();
+            ctx.moveTo(x + side * (5 + (i % 4) * 4), rootY);
+            ctx.bezierCurveTo(
+              x + side * (24 + spread * 0.28),
+              rootY - 18 - (i % 3) * 6,
+              x + side * (42 + spread),
+              rootY - 6 + curl,
+              x + side * (56 + spread * 0.8),
+              rootY + 10 + (i % 5) * 3
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        function drawSettledGreedHalo(x, headY, land) {
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          ctx.globalAlpha = 0.18 + land * 0.18;
+          var eyeGlow = ctx.createRadialGradient(x, headY, 0, x, headY, 78);
+          eyeGlow.addColorStop(0, "rgba(224,244,255,0.42)");
+          eyeGlow.addColorStop(0.2, "rgba(188,225,255,0.12)");
+          eyeGlow.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = eyeGlow;
+          ctx.beginPath();
+          ctx.arc(x, headY, 78, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(214, 241, 255, 0.42)";
+          ctx.lineWidth = 0.7;
+          for (var i = 0; i < 5; i += 1) {
+            ctx.globalAlpha = (0.06 + land * 0.08) * (1 - i * 0.11);
+            ctx.beginPath();
+            ctx.arc(x, headY, 30 + i * 7, Math.PI * 0.1, Math.PI * 0.92);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        function drawDistantSettledShards(settle) {
+          ctx.save();
+          ctx.globalAlpha = 0.72 - smooth(settle) * 0.2;
+          drawFigure({ x: 450, y: 216, scale: 0.26, alpha: 0.72, light: false, facing: 1 });
+          drawFigure({ x: 704, y: 232, scale: 0.25, alpha: 0.74, light: false, facing: -1 });
+          ctx.restore();
+        }
+
+        function drawPost(time) {
+          ctx.save();
+          ctx.globalAlpha = 0.45;
+          ctx.fillStyle = "#ffffff";
+          grainSeed.forEach(function (p, i) {
+            var flicker = ((i * 17 + Math.floor(time * 8)) % 11) / 11;
+            ctx.globalAlpha = p.a * flicker * 0.42;
+            ctx.fillRect(p.x * CONFIG.logicalWidth, p.y * CONFIG.logicalHeight, 1, 1);
+          });
+          ctx.fillStyle = "#000000";
+          grainSeed.forEach(function (p, i) {
+            if (i % 2 !== 0) return;
+            var flicker = ((i * 13 + Math.floor(time * 10)) % 9) / 9;
+            ctx.globalAlpha = p.a * flicker * 0.34;
+            ctx.fillRect((1 - p.x) * CONFIG.logicalWidth, p.y * CONFIG.logicalHeight, 1, 1);
+          });
+          ctx.restore();
+
+          ctx.save();
+          ctx.strokeStyle = "rgba(245, 226, 194, 0.06)";
+          streakSeed.forEach(function (p, i) {
+            var x = p.x * CONFIG.logicalWidth;
+            var y = p.y * CONFIG.logicalHeight;
+            ctx.globalAlpha = 0.08 + p.a * 0.38;
+            ctx.lineWidth = 0.7;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + Math.sin(i) * 1.5, y + 24 + (i % 6) * 8);
+            ctx.stroke();
+          });
+          ctx.restore();
+
+          ctx.save();
+          var vignette = ctx.createRadialGradient(
+            CONFIG.logicalWidth * 0.5,
+            CONFIG.logicalHeight * 0.52,
+            90,
+            CONFIG.logicalWidth * 0.5,
+            CONFIG.logicalHeight * 0.52,
+            500
+          );
+          vignette.addColorStop(0, "rgba(0,0,0,0)");
+          vignette.addColorStop(0.54, "rgba(0,0,0,0.16)");
+          vignette.addColorStop(1, "rgba(0,0,0,0.84)");
+          ctx.fillStyle = vignette;
+          ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+          ctx.restore();
+        }
+
+        function drawOpeningText(time) {
+          drawTitleCard(time);
+          drawThresholdLine(time);
+          drawChapterGate(time);
+        }
+
+        function drawTitleCard(time) {
+          var a = fadeWindow(time, 0.18, 2.35, 3.1);
+          if (a <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = a;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.shadowColor = "rgba(0,0,0,0.78)";
+          ctx.shadowBlur = 22;
+          ctx.fillStyle = "rgba(248, 230, 198, 0.95)";
+          ctx.font = brushFont(78, 400);
+          ctx.fillText(STORY_TEXT.title, CONFIG.logicalWidth * 0.5, 142);
+          ctx.font = "500 17px 'Times New Roman', Georgia, serif";
+          ctx.fillStyle = "rgba(248, 230, 198, 0.62)";
+          ctx.fillText(STORY_TEXT.titleEn, CONFIG.logicalWidth * 0.5, 190);
+          ctx.strokeStyle = "rgba(248, 230, 198, 0.24)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(CONFIG.logicalWidth * 0.5 - 46, 212);
+          ctx.lineTo(CONFIG.logicalWidth * 0.5 + 46, 212);
+          ctx.stroke();
+          ctx.fillStyle = "rgba(248, 230, 198, 0.72)";
+          ctx.font = brushFont(21, 400);
+          ctx.fillText(STORY_TEXT.promise, CONFIG.logicalWidth * 0.5, 240);
+          ctx.font = "500 9px 'Times New Roman', Georgia, serif";
+          ctx.fillStyle = "rgba(248, 230, 198, 0.38)";
+          ctx.fillText(STORY_TEXT.promiseEn, CONFIG.logicalWidth * 0.5, 263);
+          ctx.fillStyle = "rgba(151, 38, 31, 0.68)";
+          ctx.beginPath();
+          ctx.arc(CONFIG.logicalWidth * 0.5 + 78, 135, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        function drawThresholdLine(time) {
+          var a = fadeWindow(time, 4.18, 6.68, 7.58);
+          if (a <= 0.01) return;
+          ctx.save();
+          ctx.globalAlpha = a;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.shadowColor = "rgba(0,0,0,0.82)";
+          ctx.shadowBlur = 18;
+          ctx.fillStyle = "rgba(248, 230, 198, 0.74)";
+          ctx.font = brushFont(24, 400);
+          ctx.fillText(STORY_TEXT.threshold, CONFIG.logicalWidth * 0.5, 72);
+          ctx.restore();
+        }
+
+        function drawChapterGate(time) {
+          var a = smooth(phase(16.12, 16.92, time));
+          if (a <= 0.01) return;
+          var textA = fadeWindow(time, 16.52, 18.64, 19.18);
+          ctx.save();
+          ctx.fillStyle = "rgba(2,2,2," + (0.18 + a * 0.76) + ")";
+          ctx.fillRect(0, 0, CONFIG.logicalWidth, CONFIG.logicalHeight);
+          ctx.globalAlpha = textA;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.shadowColor = "rgba(0,0,0,0.9)";
+          ctx.shadowBlur = 24;
+          ctx.fillStyle = "rgba(248, 231, 201, 0.92)";
+          ctx.font = brushFont(48, 400);
+          ctx.fillText(STORY_TEXT.chapter, CONFIG.logicalWidth * 0.5, 156);
+          ctx.strokeStyle = "rgba(248, 231, 201, 0.22)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(CONFIG.logicalWidth * 0.5 - 54, 192);
+          ctx.lineTo(CONFIG.logicalWidth * 0.5 + 54, 192);
+          ctx.stroke();
+          ctx.fillStyle = "rgba(248, 231, 201, 0.74)";
+          ctx.font = brushFont(25, 400);
+          ctx.fillText(STORY_TEXT.chapterLine, CONFIG.logicalWidth * 0.5, 226);
+          ctx.fillStyle = "rgba(151, 38, 31, 0.56)";
+          ctx.beginPath();
+          ctx.arc(CONFIG.logicalWidth * 0.5 + 72, 151, 3.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        function render(time) {
+          try {
+            toScene();
+            drawBackground(time);
+            drawInitialLightPoint(time);
+            drawOpeningShadow(time);
+            drawLightFigure(time);
+            drawPost(time);
+            drawOpeningText(time);
+            frameCount += 1;
+            document.body.dataset.rendered = String(Math.round(time * 100) / 100);
+            document.body.dataset.view = [view.width, view.height, dpr, view.scale, canvas.width, canvas.height].join(",");
+            document.body.dataset.frames = String(frameCount);
+            document.body.dataset.renderError = "";
+            if (captureMode) {
+              var snapshot = document.getElementById("canvas-snapshot");
+              if (!snapshot) {
+                snapshot = document.createElement("img");
+                snapshot.id = "canvas-snapshot";
+                snapshot.alt = "canvas snapshot";
+                snapshot.style.display = "none";
+                document.body.appendChild(snapshot);
+              }
+              snapshot.src = canvas.toDataURL("image/png");
+            }
+          } catch (error) {
+            document.body.dataset.renderError = error && error.message ? error.message : String(error);
+            throw error;
+          }
+        }
+
+        function loop(now) {
+          var dt = Math.min(0.05, (now - lastTime) / 1000);
+          lastTime = now;
+          if (fixedTime === null) {
+            elapsed = Math.min(CONFIG.duration + 2.0, elapsed + dt);
+          } else {
+            elapsed = fixedTime;
+          }
+          updateAudio(elapsed);
+          render(elapsed);
+          if (elapsed >= CONFIG.duration) notifyComplete();
+          if (fixedTime === null) requestAnimationFrame(loop);
+        }
+
+        function notifyComplete() {
+          if (completionNotified) return;
+          completionNotified = true;
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: "shadow-opening-complete" }, "*");
+          }
+        }
+
+        function finishIntro() {
+          elapsed = CONFIG.duration;
+          startedAt = performance.now() - CONFIG.duration * 1000;
+          render(elapsed);
+          notifyComplete();
+        }
+
+        function skipIntroIfDoubleTap(event) {
+          initAudio();
+          var now = performance.now();
+          var x = event.clientX;
+          var y = event.clientY;
+          var inCorner = x > window.innerWidth - 150 && y < 90;
+          var near = Math.hypot(x - skipTap.x, y - skipTap.y) < 40;
+          if (inCorner && now - skipTap.time < 420 && near) {
+            finishIntro();
+          }
+          skipTap = { time: now, x: x, y: y };
+        }
+
+        function skipIntroIfCornerDoubleClick(event) {
+          initAudio();
+          if (event.clientX > window.innerWidth - 150 && event.clientY < 90) finishIntro();
+        }
+
+        window.addEventListener("resize", resize);
+        window.addEventListener("pointerdown", skipIntroIfDoubleTap, { passive: true });
+        window.addEventListener("dblclick", skipIntroIfCornerDoubleClick, { passive: true });
+        window.addEventListener("keydown", function (event) {
+          initAudio();
+          if (event.code === "Enter" || event.code === "Space") finishIntro();
+        });
+
+        resize();
+        render(elapsed);
+        requestAnimationFrame(loop);
+      })();
+    </script>
+  </body>
+</html>
